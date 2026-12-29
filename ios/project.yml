@@ -16,7 +16,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: "5C8VPASL5D"
     BUNDLE_ID_PREFIX: com.grammarpeace
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
@@ -29,6 +29,7 @@ targets:
     platform: iOS
     sources:
       - App
+      - Core/Sources
       - Shared
     dependencies:
       - target: GrammarPeaceKeyboard
@@ -67,6 +68,7 @@ targets:
     platform: iOS
     sources:
       - Keyboard
+      - Core/Sources
       - Shared
     info:
       path: Keyboard/Info.plist

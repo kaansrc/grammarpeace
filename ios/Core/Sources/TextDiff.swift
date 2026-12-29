@@ -10,10 +10,20 @@ enum TextDiff {
         let kind: Kind
     }
 
-    /// Diff of `old` vs `new`. Falls back to showing `new` as unchanged when the text is too long to diff cheaply.
+    /// Diff of `old` vs `new`. Falls back to showing `new` as unchanged when too much changed to diff cheaply.
     static func segments(old: String, new: String, maxTokens: Int = 600) -> [Segment] {
-        let a = tokenize(old)
-        let b = tokenize(new)
+        let allOld = tokenize(old)
+        let allNew = tokenize(new)
+
+        // Fixes usually touch a few words, so skip the matching start and end. Long messages stay cheap that way.
+        var start = 0
+        while start < allOld.count, start < allNew.count, allOld[start] == allNew[start] { start += 1 }
+        var end = 0
+        while end < allOld.count - start, end < allNew.count - start,
+              allOld[allOld.count - 1 - end] == allNew[allNew.count - 1 - end] { end += 1 }
+
+        let a = Array(allOld[start..<(allOld.count - end)])
+        let b = Array(allNew[start..<(allNew.count - end)])
         guard a.count <= maxTokens, b.count <= maxTokens else {
             return [Segment(id: 0, text: new, kind: .same)]
         }
@@ -28,7 +38,7 @@ enum TextDiff {
             }
         }
 
-        var raw: [(String, Kind)] = []
+        var raw: [(String, Kind)] = allOld[..<start].map { ($0, .same) }
         var i = 0, j = 0
         while i < a.count && j < b.count {
             if a[i] == b[j] {
@@ -41,6 +51,7 @@ enum TextDiff {
         }
         while i < a.count { raw.append((a[i], .removed)); i += 1 }
         while j < b.count { raw.append((b[j], .added)); j += 1 }
+        raw += allOld[(allOld.count - end)...].map { ($0, .same) }
 
         // Merge neighbours of the same kind so the UI has fewer pieces.
         var merged: [Segment] = []

@@ -57,31 +57,21 @@ enum Tone: String, CaseIterable, Identifiable {
     /// Tones shown in the keyboard's Tone menu. `clear` has its own Improve button.
     static var menuTones: [Tone] { [.professional, .casual, .friendly, .formal, .concise] }
 
-    var promptDescription: String {
-        switch self {
-        case .professional: return "professional and business-appropriate"
-        case .casual: return "casual and conversational"
-        case .friendly: return "friendly and warm"
-        case .formal: return "formal and academic"
-        case .concise: return "concise and to-the-point"
-        case .clear: return "improved while preserving the original style"
-        }
-    }
-
-    var promptDetails: String {
+    /// Same wording as TONES in the Chrome extension's prompts.js.
+    var instruction: String {
         switch self {
         case .professional:
-            return "Use formal language, avoid slang, maintain clarity and professionalism suitable for business communication."
+            return "Rewrite the text so it sounds professional: clear, polite and suitable for work, without slang."
         case .casual:
-            return "Use everyday language, contractions are fine, write as you would speak to a friend while keeping it clear."
+            return "Rewrite the text so it sounds casual: everyday words and contractions, like talking to a friend."
         case .friendly:
-            return "Use welcoming and approachable language, show empathy and warmth while maintaining professionalism."
+            return "Rewrite the text so it sounds friendly: warm, welcoming and considerate."
         case .formal:
-            return "Use sophisticated vocabulary, avoid contractions, maintain academic rigor and formal structure."
+            return "Rewrite the text so it sounds formal: precise vocabulary, full sentences and no contractions."
         case .concise:
-            return "Remove unnecessary words, use direct language, keep sentences short and impactful."
+            return "Rewrite the text so it is concise: cut filler and repetition, and keep every important point."
         case .clear:
-            return "Improve clarity, flow, and word choice WITHOUT changing the tone or formality level. Keep the same level of casualness/formality as the original. If the original uses contractions, keep using contractions. If the original is enthusiastic, stay enthusiastic. Only fix awkward phrasing and unclear sentences - do NOT flatten the personality or make it more generic."
+            return "Improve the text: better flow, clearer sentences and better word choice, at the same level of formality. Keep the author's personality and do not make it generic."
         }
     }
 }
@@ -127,6 +117,14 @@ enum WritingAction: Equatable {
         case .fix: return "Fix grammar"
         case .tone(let tone): return tone == .clear ? "Improve" : tone.displayName
         case .translate(let lang): return "Translate to \(lang.displayName)"
+        }
+    }
+
+    var progressText: String {
+        switch self {
+        case .fix: return "Checking your text..."
+        case .tone(let tone): return tone == .clear ? "Improving your text..." : "Rewriting your text..."
+        case .translate: return "Translating your text..."
         }
     }
 }

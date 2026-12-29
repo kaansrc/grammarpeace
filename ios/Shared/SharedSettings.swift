@@ -88,6 +88,44 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: "keyClickSound") }
     }
 
+    var keyVibration: Bool {
+        get { defaults.bool(forKey: "keyVibration") }
+        set { defaults.set(newValue, forKey: "keyVibration") }
+    }
+
+    /// Nil follows the phone's language.
+    var letterLayout: LetterLayout? {
+        get { LetterLayout(rawValue: defaults.string(forKey: "letterLayout") ?? "") }
+        set { defaults.set(newValue?.rawValue, forKey: "letterLayout") }
+    }
+
+    var showsNumberRow: Bool {
+        get { defaults.bool(forKey: "showsNumberRow") }
+        set { defaults.set(newValue, forKey: "showsNumberRow") }
+    }
+
+    var autoCorrects: Bool {
+        get { defaults.object(forKey: "autoCorrects") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autoCorrects") }
+    }
+
+    var suggestsWords: Bool {
+        get { defaults.object(forKey: "suggestsWords") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "suggestsWords") }
+    }
+
+    /// Languages for suggestions and corrections. Empty follows the phone's languages.
+    var typingLanguages: [String] {
+        get { defaults.stringArray(forKey: "typingLanguages") ?? [] }
+        set { defaults.set(newValue, forKey: "typingLanguages") }
+    }
+
+    /// Set by the keyboard each time it opens with Full Access, so the app knows setup is done.
+    var keyboardLastSeen: Date? {
+        get { defaults.object(forKey: "keyboardLastSeen") as? Date }
+        set { defaults.set(newValue, forKey: "keyboardLastSeen") }
+    }
+
     var customDictionary: [String] {
         get { defaults.stringArray(forKey: "customDictionary") ?? [] }
         set { defaults.set(newValue, forKey: "customDictionary") }

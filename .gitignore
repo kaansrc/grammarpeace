@@ -44,4 +44,6 @@ build/
 *.crx
 *.pem
 *.zip
-grammarwise-package/
+
+# Swift package
+ios/Core/.build/
