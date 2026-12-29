@@ -247,6 +247,9 @@ final class KeysView: UIView {
             guard let tracking = touches.removeValue(forKey: touch) else { continue }
             if tracking.slot.action == .shift {
                 delegate?.keysView(self, didChangeShift: false)
+            } else if case .key = tracking.mode {
+                // Another finger can still be down, and delete must not keep going because of it.
+                stopHolding()
             }
         }
         if touches.isEmpty { reset() }

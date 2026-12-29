@@ -158,6 +158,13 @@ struct Suggestions: Equatable {
             .map { AutoCorrect.matchingCase(of: prefix, in: $0.element) }
     }
 
+    /// Halfway through a word, a common word that starts the same ("tomo", "tomorrow") is a better bet than
+    /// a guess at a typo. Rare completions come last.
+    static func ordered(completions: [String], guesses: [String]) -> [String] {
+        let isCommon = { (word: String) in CommonWords.rank(of: word.lowercased()) != nil }
+        return completions.filter(isCommon) + guesses + completions.filter { !isCommon($0) }
+    }
+
     private static func rank(_ word: String, _ english: Bool) -> Int {
         english ? CommonWords.rank(of: word.lowercased()) ?? .max : .max
     }

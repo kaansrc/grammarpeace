@@ -9,7 +9,8 @@ enum Theme {
 
     /// The system already draws the right keyboard background, so ours stays see-through.
     /// It can't be fully clear: iOS doesn't deliver touches to clear parts of a keyboard.
-    static let background = UIColor(white: 1, alpha: 0.01)
+    /// Views with it are stacked, and white adds up to a visible box on the dark glass, so that one is black.
+    static let background = dynamic(light: UIColor(white: 1, alpha: 0.01), dark: UIColor(white: 0, alpha: 0.01))
 
     static let key = dynamic(light: .white, dark: UIColor(white: 1, alpha: 0.3))
     static let functionKey = isGlass

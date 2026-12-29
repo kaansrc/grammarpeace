@@ -185,6 +185,12 @@ final class AutoCorrectTests: XCTestCase {
         XCTAssertEqual(Suggestions(typed: "wor", correction: nil, others: ["work", "word", "world", "worn"]).items.count, 3)
     }
 
+    func testCommonCompletionsComeBeforeGuesses() {
+        let others = Suggestions.ordered(completions: ["Help", "Hello", "Helot"], guesses: ["Hey", "Her"])
+        XCTAssertEqual(others, ["Help", "Hello", "Hey", "Her", "Helot"])
+        XCTAssertEqual(Suggestions(typed: "Hel", correction: "Her", others: others).items.map(\.text), ["Hel", "Her", "Help"])
+    }
+
     func testCompletionsPutCommonWordsFirst() {
         XCTAssertEqual(Suggestions.ranked(["thank", "that", "the", "theatre", "thaw"], for: "Th", english: true).first, "The")
         XCTAssertEqual(Suggestions.ranked(["help", "help", "hello", "hell"], for: "hel", english: true), ["help", "hello", "hell"])

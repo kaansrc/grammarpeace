@@ -54,16 +54,17 @@ final class SpellChecker {
 
     func suggestions(for word: String) -> Suggestions {
         guard !word.isEmpty else { return .none }
-        var others: [String] = []
-        let correction = correction(for: word, alternatives: &others)
+        var guesses: [String] = []
+        let correction = correction(for: word, alternatives: &guesses)
+        var ranked: [String] = []
 
         for language in languages {
             let isEnglish = language.hasPrefix("en")
             var completions = checker.completions(forPartialWordRange: word.fullRange, in: word, language: language) ?? []
             if isEnglish { completions += CommonWords.completions(for: word) }
-            others += Suggestions.ranked(completions, for: word, english: isEnglish)
+            ranked += Suggestions.ranked(completions, for: word, english: isEnglish)
         }
-        return Suggestions(typed: word, correction: correction, others: others)
+        return Suggestions(typed: word, correction: correction, others: Suggestions.ordered(completions: ranked, guesses: guesses))
     }
 
     /// What space should turn `word` into, or nil to leave it.
