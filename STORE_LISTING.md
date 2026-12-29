@@ -1,14 +1,14 @@
-# Chrome Web Store Listing for GrammarWise
+# Chrome Web Store Listing for GrammarPeace
 
 ## Store Title (Max 45 characters)
-GrammarWise - AI Grammar & Translator
+GrammarPeace - AI Grammar & Translator
 
 ## Short Description (Max 132 characters)
 AI-powered grammar checker and translator using Claude. Check grammar in 15+ languages, translate text, and improve your writing.
 
 ## Detailed Description (Max 16,000 characters)
 
-Transform your writing with GrammarWise, an AI-powered grammar checker and translator that works on any website!
+Transform your writing with GrammarPeace, an AI-powered grammar checker and translator that works on any website!
 
 **Features:**
 
@@ -58,17 +58,17 @@ Transform your writing with GrammarWise, an AI-powered grammar checker and trans
 **How to Use:**
 
 1. Get your API key from Anthropic (https://console.anthropic.com/)
-2. Install GrammarWise
+2. Install GrammarPeace
 3. Enter your API key in extension settings
 4. Select text on any website
-5. Click the purple button that appears
+5. Click the ✌️ button that appears
 6. Choose "Fix Grammar" or "Translate"
 7. Get instant results powered by Claude AI
 
-**Why GrammarWise?**
+**Why GrammarPeace?**
 
-Unlike other grammar checkers, GrammarWise:
-- Uses state-of-the-art AI (Claude Haiku 4.5)
+Unlike other grammar checkers, GrammarPeace:
+- Uses state-of-the-art AI (Claude Haiku 5.5)
 - Supports 15+ languages with auto-detection
 - Includes translation features
 - Respects your privacy (no data collection)
@@ -82,7 +82,7 @@ Unlike other grammar checkers, GrammarWise:
 **Support:**
 For issues, feature requests, or questions, visit our GitHub repository.
 
-Transform your writing today with GrammarWise!
+Transform your writing today with GrammarPeace!
 
 ---
 
@@ -95,7 +95,7 @@ Productivity
 English
 
 ## Privacy Policy URL
-https://github.com/[your-username]/grammarwise/blob/main/PRIVACY_POLICY.md
+https://grammarpeace.com/privacy.html
 
 ## Keywords (Suggested)
 - grammar checker
@@ -110,7 +110,7 @@ https://github.com/[your-username]/grammarwise/blob/main/PRIVACY_POLICY.md
 - multilingual
 
 ## Support URL
-https://github.com/[your-username]/grammarwise/issues
+https://github.com/kaansrc/grammarpeace/issues
 
 ## Permissions Justification
 
@@ -119,16 +119,20 @@ https://github.com/[your-username]/grammarwise/issues
 - All data stored locally in browser
 
 **activeTab**
-- Required to access selected text on current webpage
-- Only activates when user clicks the extension button
+- Reads the selected text on the current page when the user clicks the extension or presses the shortcut
 
 **contextMenus**
-- Provides right-click context menu for quick access
-- Optional alternative to floating button
+- Adds Fix, Improve and Translate to the right-click menu for selected text
 
-**host_permissions: https://api.anthropic.com/***
-- Required to communicate with Anthropic's Claude API
-- Only used when user initiates grammar check or translation
+**scripting**
+- Adds the button to tabs that were already open when the extension was installed
+
+**Host permissions (all sites)**
+- Shows the button wherever the user writes
+- Sends the text the user picked to the AI provider they set up, which can be any OpenAI-compatible address
+
+**localhost**
+- Lets users run their own AI model on their computer, for example with Ollama
 
 ## Screenshots Needed
 

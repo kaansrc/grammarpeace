@@ -25,21 +25,24 @@ Stop paying $144/year for Grammarly. GrammarPeace gives you the same features �
 - **Tone Rewriting** — Rewrite text as Professional, Casual, Friendly, Formal, or Concise
 - **Translation** — Translate between 15+ languages instantly
 - **Explain Corrections** — Learn why changes were made
-- **Diff View** — See exactly what changed with highlighted differences
+- **See Every Change** — Edits are highlighted before you replace anything, and Undo is one click
 - **Writing Statistics** — Word count, reading time, Flesch readability score
 - **Quick Presets** — Save your favorite language + tone combinations
 - **History** — Access your recent corrections
 - **Dark Mode** — Easy on the eyes
-- **Works Everywhere** — Gmail, Twitter, LinkedIn, any website
+- **Keeps Your Formatting** — Bold, links and paragraphs survive a fix
+- **Works Everywhere** — Gmail, X, LinkedIn, Reddit, WhatsApp Web and most other editors
 
 ## How It Works
 
 1. **Select text** on any webpage
-2. **Click the ✌️ button** that appears
-3. **Choose an action**: Check, Improve, Tone, or Translate
-4. **Copy or Replace** the result with one click
+2. **Click the ✌️ button** and your text is checked right away
+3. **Switch** to Improve, Tone or Translate if you want more than a fix
+4. **Press Enter** to replace the text, or copy it
 
-**Keyboard shortcut**: `Ctrl+Shift+G` (or `Cmd+Shift+G` on Mac)
+**Keyboard shortcut**: `Ctrl+Shift+G` (or `Cmd+Shift+G` on Mac). In a text field it checks everything, no selecting needed.
+
+**Google Docs** hides its text from extensions. Click the extension icon and paste your text there instead.
 
 ## Installation
 
@@ -54,16 +57,17 @@ Stop paying $144/year for Grammarly. GrammarPeace gives you the same features �
 5. Done!
 
 ### iPhone Keyboard (beta)
-A GrammarPeace keyboard for iOS lives in [`ios/`](ios/README.md). Type in any app, tap ✌️ to fix grammar, or use Improve, Tone and Translate from the bar above the keys. Build it with Xcode by following [ios/README.md](ios/README.md).
+A GrammarPeace keyboard for iOS lives in [`ios/`](ios/README.md). It types like a normal keyboard (suggestions, autocorrect, accents, emoji) and has Fix, Improve, Tone and Translate in the bar above the keys. Build it with Xcode by following [ios/README.md](ios/README.md).
 
 ## Setup
 
-GrammarPeace requires an API key from Anthropic or OpenAI:
+GrammarPeace needs an API key from an AI provider:
 
 1. Click the extension icon → **Settings**
 2. Choose your AI provider:
    - **Anthropic (Claude)**: [console.anthropic.com](https://console.anthropic.com/)
-   - **OpenAI**: [platform.openai.com](https://platform.openai.com/)
+   - **OpenAI**: [platform.openai.com](https://platform.openai.com/), or any service that works the same way (Groq, Cerebras, Ollama)
+   - **OpenRouter**: [openrouter.ai](https://openrouter.ai/keys), has free models
 3. Paste your API key and save
 
 **API Cost**: Typical usage costs a few cents per month. Much cheaper than $12/month subscriptions.
@@ -74,7 +78,7 @@ GrammarPeace uses the latest AI models for fast, accurate results:
 
 | Provider | Model | Notes |
 |----------|-------|-------|
-| **Anthropic** | Claude Haiku 4.5 | Fast, cost-effective, excellent quality |
+| **Anthropic** | Claude Haiku 5.5 | Fast, cheap, excellent quality |
 | **OpenAI** | GPT-5 Nano | Lightweight and efficient |
 
 You can switch between providers in Settings. Both deliver excellent grammar checking at minimal cost.
@@ -87,19 +91,19 @@ You can switch between providers in Settings. Both deliver excellent grammar che
 
 | Provider | Input | Output | Cost per 1000 checks* |
 |----------|-------|--------|----------------------|
-| Claude Haiku 4.5 | $1.00/M tokens | $5.00/M tokens | ~$0.30 |
+| Claude Haiku 5.5 | $0.10/M tokens | $0.50/M tokens | ~$0.10 |
 | GPT-5 Nano | $0.10/M tokens | $0.40/M tokens | ~$0.025 |
 
-*Estimated based on ~100 input tokens + ~100 output tokens per grammar check.
+*Estimated based on ~350 input tokens (your text plus instructions) and ~120 output tokens per grammar check.
 
 ### Real-world example
 
 A heavy user checking 100 texts per day:
 - **Grammarly**: $144/year (fixed)
-- **Claude Haiku 4.5**: ~$11/year
+- **Claude Haiku 5.5**: ~$4/year
 - **GPT-5 Nano**: ~$0.90/year
 
-That's **13-160x cheaper** than Grammarly, with better AI.
+That's **over 30x cheaper** than Grammarly.
 
 ## Supported Languages
 
@@ -113,7 +117,7 @@ GrammarPeace is designed with privacy as a core principle:
 - **No accounts** — No sign-up, no login, no tracking.
 - **No data collection** — We don't collect analytics, usage stats, or personal data.
 - **Direct API calls** — Your text goes directly from your browser to the AI provider.
-- **Local storage only** — Your API key and settings stay in your browser.
+- **Local keys** — Your API key and history stay on your computer.
 - **Open source** — Read the code yourself.
 
 [Full Privacy Policy](https://grammarpeace.com/privacy.html)
@@ -124,11 +128,16 @@ GrammarPeace is designed with privacy as a core principle:
 grammarpeace/
 ├── manifest.json      # Extension configuration (Manifest V3)
 ├── background.js      # Service worker for API calls
-├── content.js         # Content script for text selection UI
-├── content.css        # Styles for the grammar panel
+├── prompts.js         # What the AI is asked to do
+├── content.js         # ✌️ button and panel on web pages
+├── editing.js         # Reads and replaces text in fields and editors
+├── panel-styles.js    # Styles for the panel
+├── shared.js          # Languages, tones, keys and the diff
 ├── popup.html/js      # Extension popup
 ├── options.html/js    # Settings page
 ├── icons/             # Extension icons
+├── ios/               # iPhone app and keyboard
+├── tests/             # Extension tests, see TESTING.md
 └── docs/              # Website files
 ```
 

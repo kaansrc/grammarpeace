@@ -1,2313 +1,650 @@
-// Content script for GrammarPeace
-let floatingButton = null;
-let grammarPanel = null;
-let selectedText = '';
-let selectionRange = null;
-let originalElement = null; // Store the element that had the selection
-let isProcessing = false; // Prevent multiple simultaneous operations
-let currentTheme = 'light'; // Track current theme
+// The ✌️ button and the panel on web pages.
+(() => {
+  // The page may already have it, for example when it's added again after installing.
+  if (globalThis.__grammarPeaceLoaded) return;
+  globalThis.__grammarPeaceLoaded = true;
 
-// Get theme preference (system, light, or dark)
-function getThemePreference() {
-  return new Promise((resolve) => {
-    if (chrome.runtime?.id) {
-      chrome.storage.sync.get(['theme'], (result) => {
-        if (chrome.runtime.lastError) {
-          resolve('system');
-          return;
-        }
-        resolve(result.theme || 'system');
-      });
-    } else {
-      resolve('system');
+  const { LANGUAGES, TONES } = GP;
+  const TABS = {
+    fix: 'Fix', improve: 'Improve', tone: 'Tone', translate: 'Translate', history: 'History', more: 'More'
+  };
+  const PROGRESS = {
+    fix: 'Checking your text...', improve: 'Improving your text...',
+    tone: 'Rewriting your text...', translate: 'Translating your text...'
+  };
+  const HISTORY_LIMIT = 20;
+  const isTop = window === window.top;
+  const isGoogleDocs = location.hostname === 'docs.google.com';
+  const isMac = /mac/i.test(navigator.platform);
+
+  const settings = {
+    theme: 'system', showButton: 'always', disabledSites: [], defaultGrammarLang: 'auto', defaultTone: 'professional',
+    defaultFromLang: 'auto', defaultToLang: 'en', presets: []
+  };
+
+  let ui = null; // { host, layer }
+  let trigger = null;
+  let panel = null; // The open panel's state, see openPanel().
+  let toastTimer = 0;
+
+  // MARK: Settings
+
+  const isAlive = () => Boolean(chrome.runtime?.id);
+
+  function loadSettings() {
+    chrome.storage.sync.get(settings).then(saved => {
+      Object.assign(settings, saved);
+      applyTheme();
+    }).catch(() => {});
+  }
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync') return;
+    for (const [name, { newValue }] of Object.entries(changes)) {
+      if (name in settings && newValue !== undefined) settings[name] = newValue;
     }
+    applyTheme();
+    if (!buttonAllowed()) hideTrigger();
   });
-}
 
-// Determine actual theme based on preference
-function resolveTheme(preference) {
-  if (preference === 'system') {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  systemDark.addEventListener('change', applyTheme);
+
+  function applyTheme() {
+    const dark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark.matches);
+    ui?.layer.classList.toggle('dark', dark);
   }
-  return preference;
-}
 
-// Apply theme to elements
-function applyTheme(theme) {
-  currentTheme = theme;
-  if (floatingButton) {
-    floatingButton.classList.toggle('dark-theme', theme === 'dark');
+  function buttonAllowed(target) {
+    if (settings.showButton === 'never' || settings.disabledSites.includes(location.hostname)) return false;
+    return settings.showButton !== 'editable' || !target || target.editable;
   }
-  if (grammarPanel) {
-    grammarPanel.classList.toggle('dark-theme', theme === 'dark');
-  }
-}
 
-// Initialize theme
-async function initTheme() {
-  const preference = await getThemePreference();
-  const theme = resolveTheme(preference);
-  applyTheme(theme);
-}
+  // MARK: Building blocks
 
-// Listen for system theme changes
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', async (e) => {
-  const preference = await getThemePreference();
-  if (preference === 'system') {
-    applyTheme(e.matches ? 'dark' : 'light');
-  }
-});
-
-// Listen for theme changes from settings
-if (chrome.runtime?.id) {
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === 'sync' && changes.theme) {
-      const theme = resolveTheme(changes.theme.newValue || 'system');
-      applyTheme(theme);
+  // h('button', { class: 'btn', onclick }, 'Copy') makes an element. Text is always set as text, never as HTML.
+  function h(tag, props = {}, ...children) {
+    const el = document.createElement(tag);
+    for (const [name, value] of Object.entries(props)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (name.startsWith('on')) {
+        // Only real clicks count, so a page's script can't press buttons that use the user's API key.
+        el.addEventListener(name.slice(2), event => { if (event.isTrusted || event.type !== 'click') value(event); });
+      } else if (name === 'value') el.value = value;
+      else el.setAttribute(name, value === true ? '' : value);
     }
-  });
-}
-
-// Initialize theme on load
-initTheme();
-
-// Detect if we're on Google Docs
-const isGoogleDocs = window.location.hostname === 'docs.google.com' && window.location.pathname.includes('/document/');
-
-// GrammarPeace content script loaded
-if (isGoogleDocs) {
-  
-  // Show a one-time notification to the user
-  if (window === window.top) {
-    setTimeout(() => {
-      chrome.storage.sync.get(['googleDocsNotificationShown'], (result) => {
-        if (!result.googleDocsNotificationShown) {
-          chrome.storage.sync.set({ googleDocsNotificationShown: true });
-        }
-      });
-    }, 2000);
-  }
-}
-
-// Listen for messages from background script (for context menu and keyboard shortcut)
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-
-  // Handle keyboard shortcut trigger
-  if (request.action === 'triggerFromKeyboard') {
-
-    // Try to get selected text
-    const selection = window.getSelection();
-    const text = selection ? selection.toString().trim() : '';
-
-    if (!text) {
-      const message = isGoogleDocs
-        ? 'GrammarPeace for Google Docs:\n\n1. Select your text\n2. Press Ctrl+C (or Cmd+C) to copy\n3. Click the GrammarPeace extension icon\n4. Paste text into the popup\n\nNote: Google Docs uses custom text handling that prevents direct text extraction.'
-        : 'Please select some text first, then press Ctrl+Shift+G (or Cmd+Shift+G on Mac).';
-      alert(message);
-      sendResponse({ success: false });
-      return true;
-    }
-
-    selectedText = text;
-    selectionRange = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-    originalElement = document.activeElement;
-
-    // Show panel at top center
-    showGrammarPanel(0, 0);
-    sendResponse({ success: true });
-    return true;
+    el.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+    return el;
   }
 
-  // Handle context menu trigger
-  if (request.action === 'openPanelWithText' && request.text) {
-    selectedText = request.text;
+  function select(options, value, label, onchange) {
+    const el = h('select', { 'aria-label': label, onchange: () => onchange(el.value) },
+      Object.entries(options).map(([id, name]) => h('option', { value: id }, name)));
+    el.value = value;
+    return el;
+  }
 
-    // For Google Docs, use a fixed top-center position since selection API doesn't work
-    if (isGoogleDocs) {
-      showGrammarPanel(0, 0);
-      sendResponse({ success: true });
-      return true;
-    }
-
-    // For other sites, try to get the current selection position
-    const selection = window.getSelection();
-    let x = window.innerWidth / 2;
-    let y = 100;
-
-    if (selection && selection.rangeCount > 0) {
-      try {
-        const range = selection.getRangeAt(0);
-        const rect = range.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          x = rect.left;
-          y = rect.bottom;
-          selectionRange = range;
-          originalElement = document.activeElement;
-        }
-      } catch (e) {
+  // Everything lives in a closed shadow root: page styles can't touch it, and pages can't read it.
+  function getUI(near) {
+    // A modal dialog covers and freezes everything outside of it, so the UI has to go inside.
+    const parent = near?.closest?.('dialog[open]') || document.documentElement;
+    if (!ui) {
+      const host = document.createElement('grammarpeace-ui');
+      const root = host.attachShadow({ mode: 'closed' });
+      const layer = h('div', { class: 'gp' });
+      root.append(h('style', {}, GP_STYLES), layer);
+      // Typing in the panel must not trigger the page's shortcuts, like Gmail's.
+      for (const type of ['keydown', 'keyup', 'keypress', 'input', 'paste', 'copy', 'cut']) {
+        host.addEventListener(type, event => event.stopPropagation());
       }
+      ui = { host, root, layer };
+      applyTheme();
     }
-
-    showGrammarPanel(x, y);
-    sendResponse({ success: true });
+    if (ui.host.parentNode !== parent) parent.append(ui.host);
+    return ui;
   }
-  return true;
-});
 
-// Listen for text selection
-document.addEventListener('mouseup', handleTextSelection);
-document.addEventListener('selectionchange', handleSelectionChange);
+  const isOurs = event => ui && event.composedPath().includes(ui.host);
 
-// Listen for keyboard selection (Shift+Arrow keys)
-document.addEventListener('keyup', (event) => {
-  // Check if Shift key was involved (for text selection)
-  if (event.shiftKey || event.key === 'Shift') {
-    const selection = window.getSelection();
-    const text = selection ? selection.toString().trim() : '';
-    if (text.length > 0) {
-      // Get the selection range for positioning
-      try {
-        const range = selection.getRangeAt(0);
-        const rect = range.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          selectedText = text;
-          selectionRange = range;
-          originalElement = document.activeElement;
-          // Position at the end of the selection (where cursor is)
-          // Use the focus node to determine cursor position
-          const isForwardSelection = selection.anchorOffset <= selection.focusOffset ||
-            (selection.anchorNode !== selection.focusNode);
-          const x = isForwardSelection ? rect.right : rect.left;
-          const y = rect.bottom;
-          showFloatingButton(x, y);
-        }
-      } catch (e) {
-        // Fallback - show at a default position near the active element
-        const activeEl = document.activeElement;
-        if (activeEl) {
-          const rect = activeEl.getBoundingClientRect();
-          selectedText = text;
-          selectionRange = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-          originalElement = activeEl;
-          showFloatingButton(rect.right, rect.top);
-        }
-      }
+  function toast(message, action) {
+    const { layer } = getUI(GP_EDITING.activeElement());
+    layer.querySelector('.toast')?.remove();
+    clearTimeout(toastTimer);
+    const box = h('div', { class: 'toast', role: 'status' }, h('span', {}, message));
+    const close = () => box.remove();
+    if (action) {
+      box.append(h('button', {
+        // Keeps the cursor in the page's field.
+        onmousedown: event => event.preventDefault(),
+        onclick: () => { close(); action.run(); }
+      }, action.label));
     }
+    layer.append(box);
+    toastTimer = setTimeout(close, action ? 8000 : 5000);
   }
-});
 
-// Listen for Ctrl+A / Cmd+A (select all)
-document.addEventListener('keydown', (event) => {
-  // Check for Ctrl+A (Windows/Linux) or Cmd+A (Mac)
-  if ((event.ctrlKey || event.metaKey) && event.key === 'a') {
-    // Wait a brief moment for the selection to happen
-    setTimeout(() => {
-      const selection = window.getSelection();
-      const text = selection ? selection.toString().trim() : '';
-      if (text.length > 0) {
-        selectedText = text;
-        selectionRange = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-        originalElement = document.activeElement;
+  // MARK: ✌️ button
 
-        // Position button near the active element or center of viewport
-        const activeEl = document.activeElement;
-        if (activeEl && activeEl !== document.body) {
-          const rect = activeEl.getBoundingClientRect();
-          showFloatingButton(rect.right, rect.top);
-        } else {
-          // Fallback to center-right of viewport
-          showFloatingButton(window.innerWidth - 60, 100);
-        }
-      }
-    }, 50);
-  }
-});
+  // Pages fire mouse and key events before the selection is final.
+  const afterSelection = run => setTimeout(run, 10);
 
-// For Google Docs, also listen on capture phase and with a delay
-if (isGoogleDocs) {
-  document.addEventListener('mouseup', (event) => {
-    // Google Docs selection happens asynchronously
-    setTimeout(() => {
-      handleTextSelection(event);
-    }, 100);
-  }, true); // Use capture phase
-
-  // Also listen for Google Docs specific events
-  document.addEventListener('click', (event) => {
-    setTimeout(() => {
-      const selection = window.getSelection();
-      const text = selection.toString().trim();
-      if (text.length > 0) {
-        handleTextSelection(event);
-      }
-    }, 150);
+  document.addEventListener('mouseup', event => {
+    if (event.button !== 0 || isOurs(event)) return;
+    const point = { x: event.clientX, y: event.clientY };
+    afterSelection(() => updateTrigger(point));
   }, true);
-}
 
-function handleSelectionChange() {
-  // Don't hide button immediately - give user time to interact with it
-  // Increase delay to 2 seconds to give more time to click
-  setTimeout(() => {
-    const selection = window.getSelection();
-    // Don't hide if mouse is over the button
-    if (selection.toString().trim().length === 0 && floatingButton) {
-      // Check if mouse is hovering over button
-      if (!floatingButton.matches(':hover')) {
-        hideFloatingButton();
-      }
-    }
-  }, 2000);
-}
+  document.addEventListener('keyup', event => {
+    if (isOurs(event)) return;
+    const selects = event.shiftKey || event.key === 'Shift' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') ||
+      event.key === 'Meta' || event.key === 'Control';
+    if (selects) afterSelection(() => updateTrigger(null));
+    else hideTrigger();
+  }, true);
 
-function handleTextSelection(event) {
-  // Don't show button if clicking inside our own UI
-  if (event.target.closest('#grammarpeace-floating-button') ||
-      event.target.closest('#grammarpeace-panel')) {
-    return;
+  document.addEventListener('mousedown', event => {
+    if (isOurs(event)) return;
+    hideTrigger();
+    closePanel();
+  }, true);
+
+  addEventListener('scroll', event => { if (!isOurs(event)) hideTrigger(); }, { capture: true, passive: true });
+  addEventListener('resize', () => { hideTrigger(); placePanel(); });
+  addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) hideTrigger(); }, 200));
+
+  function updateTrigger(point) {
+    if (!isAlive() || panel) return;
+    const target = GP_EDITING.read();
+    if (!target || !/\p{L}/u.test(target.text) || !buttonAllowed(target)) return hideTrigger();
+    if (trigger?.target.text === target.text && !point) return;
+    showTrigger(target, point || selectionPoint(target));
   }
 
-  const selection = window.getSelection();
-  const text = selection.toString().trim();
-
-  // Only log when text is actually selected (reduce noise)
-  if (text.length > 0) {
-    selectedText = text;
-
-    // Store the active element for later replacement
-    originalElement = document.activeElement;
-
-    try {
-      selectionRange = selection.getRangeAt(0);
-      const rect = selectionRange.getBoundingClientRect();
-
-      // Use viewport coordinates (for fixed positioning)
-      let x = rect.left;
-      let y = rect.bottom;
-
-      // Fallback to mouse event position if rect is invalid (at 0,0)
-      if (rect.left === 0 && rect.top === 0 && rect.right === 0 && rect.bottom === 0) {
-        // Convert page coordinates to viewport coordinates
-        x = event.clientX;
-        y = event.clientY;
-      }
-
-      showFloatingButton(x, y);
-    } catch (e) {
-      // Fallback to mouse viewport position
-      showFloatingButton(event.clientX, event.clientY);
-    }
-  } else {
-    hideFloatingButton();
-  }
-}
-
-function showFloatingButton(x, y) {
-  hideFloatingButton();
-
-  floatingButton = document.createElement('div');
-  floatingButton.id = 'grammarpeace-floating-button';
-
-  // Button dimensions
-  const buttonSize = 28;
-  const buttonOffset = 10;
-  const edgePadding = 10;
-
-  // Calculate position with viewport bounds checking
-  let posX = x + buttonOffset;
-  let posY = y + buttonOffset;
-
-  // Keep button within viewport
-  const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
-
-  // Check right edge - if button would go off screen, position it to the left of the selection
-  if (posX + buttonSize > viewportWidth - edgePadding) {
-    posX = Math.max(edgePadding, x - buttonSize - buttonOffset);
+  // Where the selection ends, for selections made with the keyboard.
+  function selectionPoint(target) {
+    const rects = target.kind === 'field' ? [] : window.getSelection().rangeCount ? window.getSelection().getRangeAt(0).getClientRects() : [];
+    const rect = rects[rects.length - 1] || target.el?.getBoundingClientRect() || { right: innerWidth / 2, bottom: 80 };
+    return { x: rect.right, y: Math.min(rect.bottom, innerHeight - 50) };
   }
 
-  // Check bottom edge - if button would go off screen, position it above the selection
-  if (posY + buttonSize > viewportHeight - edgePadding) {
-    posY = Math.max(edgePadding, y - buttonSize - buttonOffset);
+  function showTrigger(target, { x, y }) {
+    hideTrigger();
+    const { layer } = getUI(target.el);
+    const size = 32;
+    const left = Math.min(Math.max(x + 8, 8), innerWidth - size - 8);
+    const top = y + 12 + size > innerHeight - 8 ? y - size - 12 : y + 12;
+    const el = h('button', {
+      class: 'trigger', 'aria-label': 'Fix with GrammarPeace', title: 'Fix with GrammarPeace',
+      style: `left:${left}px;top:${Math.max(top, 8)}px`,
+      // Keeps the selection in the page.
+      onmousedown: event => event.preventDefault(),
+      onclick: () => openPanel(trigger.target, 'fix', { x: left, y: top })
+    }, '✌️');
+    layer.append(el);
+    trigger = { el, target };
   }
 
-  // Ensure minimum distance from left edge
-  posX = Math.max(edgePadding, posX);
-
-  // Ensure minimum distance from top edge
-  posY = Math.max(edgePadding, posY);
-
-  // Force inline styles to ensure visibility
-  floatingButton.style.cssText = `
-    position: fixed !important;
-    left: ${posX}px !important;
-    top: ${posY}px !important;
-    z-index: 2147483647 !important;
-    background: white !important;
-    color: black !important;
-    border-radius: 50% !important;
-    width: ${buttonSize}px !important;
-    height: ${buttonSize}px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    cursor: pointer !important;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
-    border: 2px solid black !important;
-    pointer-events: auto !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    transform: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    font-size: 16px !important;
-    line-height: 1 !important;
-  `;
-
-  floatingButton.innerHTML = `✌️`;
-
-  // Apply current theme
-  if (currentTheme === 'dark') {
-    floatingButton.classList.add('dark-theme');
+  function hideTrigger() {
+    trigger?.el.remove();
+    trigger = null;
   }
 
-  floatingButton.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const rect = floatingButton.getBoundingClientRect();
-    await showGrammarPanel(rect.left + window.scrollX, rect.top + window.scrollY);
-  });
+  // MARK: Panel
 
-  document.body.appendChild(floatingButton);
+  function openPanel(target, tab, point) {
+    hideTrigger();
+    closePanel();
+    const { layer } = getUI(target.el);
+    layer.querySelector('.toast')?.remove();
 
-}
-
-function hideFloatingButton() {
-  if (floatingButton) {
-    floatingButton.remove();
-    floatingButton = null;
-  }
-}
-
-// Helper function to send message with retry logic
-async function sendMessageWithRetry(message, maxRetries = 3, delayMs = 100) {
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      // Check if runtime ID exists
-      if (!chrome.runtime?.id) {
-        if (attempt < maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
-          continue;
-        }
-        return null;
-      }
-
-      const response = await chrome.runtime.sendMessage(message);
-      return response;
-    } catch (error) {
-
-      if (attempt < maxRetries) {
-        // Wait before retrying with exponential backoff
-        await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
-      } else {
-        return null;
-      }
-    }
-  }
-  return null;
-}
-
-// Validate extension context by attempting to communicate with background script
-async function validateExtensionContext() {
-  const response = await sendMessageWithRetry({ action: 'ping' }, 3, 100);
-  return response && response.success;
-}
-
-// Helper function to calculate character and word counts
-function getTextStats(text) {
-  const chars = text.length;
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-  return { chars, words };
-}
-
-// Calculate detailed writing statistics
-function getWritingStatistics(text) {
-  if (!text || text.trim().length === 0) {
-    return null;
-  }
-
-  const words = text.trim().split(/\s+/);
-  const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 0);
-  const paragraphs = text.split(/\n\n+/).filter(p => p.trim().length > 0);
-
-  const wordCount = words.length;
-  const sentenceCount = sentences.length || 1;
-  const paragraphCount = paragraphs.length || 1;
-  const charCount = text.length;
-  const charCountNoSpaces = text.replace(/\s/g, '').length;
-
-  // Calculate syllables (simple approximation)
-  const syllableCount = words.reduce((total, word) => {
-    return total + countSyllables(word);
-  }, 0);
-
-  // Average word length
-  const avgWordLength = charCountNoSpaces / wordCount;
-
-  // Average sentence length
-  const avgSentenceLength = wordCount / sentenceCount;
-
-  // Flesch Reading Ease Score
-  // 206.835 - 1.015 * (words/sentences) - 84.6 * (syllables/words)
-  const fleschScore = 206.835 - (1.015 * avgSentenceLength) - (84.6 * (syllableCount / wordCount));
-  const fleschScoreClamped = Math.max(0, Math.min(100, Math.round(fleschScore)));
-
-  // Reading time (avg 200 words per minute)
-  const readingTimeMinutes = wordCount / 200;
-  const readingTimeSeconds = Math.round(readingTimeMinutes * 60);
-
-  return {
-    wordCount,
-    sentenceCount,
-    paragraphCount,
-    charCount,
-    charCountNoSpaces,
-    avgWordLength: avgWordLength.toFixed(1),
-    avgSentenceLength: avgSentenceLength.toFixed(1),
-    fleschScore: fleschScoreClamped,
-    fleschLabel: getFleschLabel(fleschScoreClamped),
-    readingTime: formatReadingTime(readingTimeSeconds)
-  };
-}
-
-function countSyllables(word) {
-  word = word.toLowerCase().replace(/[^a-z]/g, '');
-  if (word.length <= 3) return 1;
-
-  word = word.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '');
-  word = word.replace(/^y/, '');
-  const matches = word.match(/[aeiouy]{1,2}/g);
-  return matches ? matches.length : 1;
-}
-
-function getFleschLabel(score) {
-  if (score >= 90) return 'Very Easy';
-  if (score >= 80) return 'Easy';
-  if (score >= 70) return 'Fairly Easy';
-  if (score >= 60) return 'Standard';
-  if (score >= 50) return 'Fairly Difficult';
-  if (score >= 30) return 'Difficult';
-  return 'Very Difficult';
-}
-
-function formatReadingTime(seconds) {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-  return remainingSeconds > 0 ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`;
-}
-
-function renderWritingStats(text) {
-  const stats = getWritingStatistics(text);
-  if (!stats) {
-    return '<p class="grammarpeace-stats-empty">No text to analyze</p>';
-  }
-
-  return `
-    <div class="grammarpeace-stats-grid">
-      <div class="grammarpeace-stat-item">
-        <span class="grammarpeace-stat-value">${stats.wordCount}</span>
-        <span class="grammarpeace-stat-label">Words</span>
-      </div>
-      <div class="grammarpeace-stat-item">
-        <span class="grammarpeace-stat-value">${stats.sentenceCount}</span>
-        <span class="grammarpeace-stat-label">Sentences</span>
-      </div>
-      <div class="grammarpeace-stat-item">
-        <span class="grammarpeace-stat-value">${stats.paragraphCount}</span>
-        <span class="grammarpeace-stat-label">Paragraphs</span>
-      </div>
-      <div class="grammarpeace-stat-item">
-        <span class="grammarpeace-stat-value">${stats.readingTime}</span>
-        <span class="grammarpeace-stat-label">Read time</span>
-      </div>
-    </div>
-    <div class="grammarpeace-stats-detail">
-      <div class="grammarpeace-stat-row">
-        <span>Avg. word length:</span>
-        <span>${stats.avgWordLength} chars</span>
-      </div>
-      <div class="grammarpeace-stat-row">
-        <span>Avg. sentence length:</span>
-        <span>${stats.avgSentenceLength} words</span>
-      </div>
-      <div class="grammarpeace-stat-row">
-        <span>Readability (Flesch):</span>
-        <span>${stats.fleschScore} - ${stats.fleschLabel}</span>
-      </div>
-    </div>
-  `;
-}
-
-// Word-level diff algorithm
-function computeWordDiff(original, corrected) {
-  const originalWords = original.split(/(\s+)/);
-  const correctedWords = corrected.split(/(\s+)/);
-
-  // Simple LCS-based diff
-  const m = originalWords.length;
-  const n = correctedWords.length;
-
-  // Build LCS table
-  const lcs = Array(m + 1).fill(null).map(() => Array(n + 1).fill(0));
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (originalWords[i - 1] === correctedWords[j - 1]) {
-        lcs[i][j] = lcs[i - 1][j - 1] + 1;
-      } else {
-        lcs[i][j] = Math.max(lcs[i - 1][j], lcs[i][j - 1]);
-      }
-    }
-  }
-
-  // Backtrack to find diff
-  const result = [];
-  let i = m, j = n;
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && originalWords[i - 1] === correctedWords[j - 1]) {
-      result.unshift({ type: 'equal', text: originalWords[i - 1] });
-      i--;
-      j--;
-    } else if (j > 0 && (i === 0 || lcs[i][j - 1] >= lcs[i - 1][j])) {
-      result.unshift({ type: 'add', text: correctedWords[j - 1] });
-      j--;
-    } else {
-      result.unshift({ type: 'remove', text: originalWords[i - 1] });
-      i--;
-    }
-  }
-
-  return result;
-}
-
-// Generate HTML for diff view
-function generateDiffHtml(original, corrected) {
-  const diff = computeWordDiff(original, corrected);
-  let html = '';
-  for (const part of diff) {
-    if (part.type === 'equal') {
-      html += escapeHtml(part.text);
-    } else if (part.type === 'add') {
-      html += `<span class="gw-diff-add">${escapeHtml(part.text)}</span>`;
-    } else if (part.type === 'remove') {
-      html += `<span class="gw-diff-remove">${escapeHtml(part.text)}</span>`;
-    }
-  }
-  return html;
-}
-
-// Track diff view state
-let showDiffView = false;
-let lastCorrectedText = ''; // Store for diff toggle
-
-// History management
-const MAX_HISTORY_ITEMS = 10;
-
-// Custom Dictionary management
-async function getCustomDictionary() {
-  if (!chrome.runtime?.id) return [];
-
-  try {
-    const data = await new Promise(resolve => {
-      chrome.storage.sync.get(['customDictionary'], resolve);
-    });
-    return data.customDictionary || [];
-  } catch (e) {
-    return [];
-  }
-}
-
-async function addToDictionary(word) {
-  if (!chrome.runtime?.id || !word) return false;
-
-  try {
-    const dictionary = await getCustomDictionary();
-    const normalizedWord = word.toLowerCase().trim();
-
-    if (dictionary.includes(normalizedWord)) {
-      return false; // Already exists
-    }
-
-    dictionary.push(normalizedWord);
-    await chrome.storage.sync.set({ customDictionary: dictionary });
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-async function removeFromDictionary(word) {
-  if (!chrome.runtime?.id || !word) return false;
-
-  try {
-    const dictionary = await getCustomDictionary();
-    const normalizedWord = word.toLowerCase().trim();
-    const filtered = dictionary.filter(w => w !== normalizedWord);
-    await chrome.storage.sync.set({ customDictionary: filtered });
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-// Presets management
-async function getPresets() {
-  if (!chrome.runtime?.id) return [];
-
-  try {
-    const data = await new Promise(resolve => {
-      chrome.storage.sync.get(['presets'], resolve);
-    });
-    return data.presets || [];
-  } catch (e) {
-    return [];
-  }
-}
-
-async function savePreset(name, settings) {
-  if (!chrome.runtime?.id) return;
-
-  try {
-    const presets = await getPresets();
-    const newPreset = {
-      id: Date.now(),
-      name: name,
-      ...settings
+    const words = target.text.trim().split(/\s+/).length;
+    panel = {
+      target,
+      tab: null,
+      point: panelPoint(target, point || selectionPoint(target)),
+      language: settings.defaultGrammarLang,
+      tone: null,
+      from: settings.defaultFromLang,
+      to: settings.defaultToLang,
+      showChanges: true,
+      // Answers by request, so going back to a tab is instant and doesn't cost anything.
+      answers: new Map(),
+      options: h('div', { class: 'options' }),
+      body: h('div', { class: 'body', 'aria-live': 'polite' }),
+      footer: h('footer', { hidden: true })
     };
-
-    presets.push(newPreset);
-    await chrome.storage.sync.set({ presets });
-    return newPreset;
-  } catch (e) {
-    return null;
+    panel.tabs = Object.entries(TABS).map(([id, name]) =>
+      h('button', { class: 'tab', role: 'tab', 'data-tab': id, onclick: () => showTab(id) }, name));
+    panel.el = h('div', { class: 'panel', role: 'dialog', 'aria-label': 'GrammarPeace', tabindex: '-1', onkeydown: panelKeys },
+      h('header', {},
+        h('strong', {}, '✌️ GrammarPeace'),
+        h('span', { class: 'count' }, `${words} ${words === 1 ? 'word' : 'words'}`),
+        h('button', { class: 'icon', title: 'Settings', 'aria-label': 'Settings', onclick: openSettings }, '⚙'),
+        h('button', { class: 'icon', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closePanel }, '✕')),
+      h('div', { class: 'tabs', role: 'tablist' }, panel.tabs),
+      panel.options, panel.body, panel.footer);
+    layer.append(panel.el);
+    showTab(tab);
+    panel.el.focus({ preventScroll: true });
   }
-}
 
-async function deletePreset(id) {
-  if (!chrome.runtime?.id) return;
-
-  try {
-    const presets = await getPresets();
-    const filtered = presets.filter(p => p.id !== id);
-    await chrome.storage.sync.set({ presets: filtered });
-  } catch (e) {
-    // Silently fail
+  // Below the whole field when it's small, so the text being fixed stays visible.
+  function panelPoint(target, point) {
+    const bottom = target.el?.getBoundingClientRect().bottom;
+    return bottom > point.y && bottom < innerHeight * 0.6 ? { x: point.x, y: bottom } : point;
   }
-}
 
-// Load presets into dropdown
-async function loadPresetsDropdown() {
-  const presetSelect = document.getElementById('grammarpeace-preset');
-  if (!presetSelect) return;
-
-  const presets = await getPresets();
-
-  // Clear existing options except the first one
-  presetSelect.innerHTML = '<option value="">Presets...</option>';
-
-  for (const preset of presets) {
-    const option = document.createElement('option');
-    option.value = preset.id;
-    option.textContent = preset.name;
-    presetSelect.appendChild(option);
+  function closePanel() {
+    panel?.el.remove();
+    panel = null;
   }
-}
 
-// Apply selected preset
-function applyPreset() {
-  const presetSelect = document.getElementById('grammarpeace-preset');
-  if (!presetSelect || !presetSelect.value) return;
-
-  getPresets().then(presets => {
-    const preset = presets.find(p => p.id === parseInt(presetSelect.value));
-    if (!preset) return;
-
-    // Apply language setting
-    if (preset.language) {
-      const langSelect = document.getElementById('grammarpeace-language');
-      if (langSelect) langSelect.value = preset.language;
-    }
-
-    // Apply tone setting if on tone tab
-    if (preset.tone) {
-      const toneSelect = document.getElementById('grammarpeace-tone');
-      if (toneSelect) toneSelect.value = preset.tone;
-    }
-
-    // Reset dropdown
-    presetSelect.value = '';
-  });
-}
-
-// Handle detect tone button
-async function handleDetectTone() {
-  const detectBtn = document.getElementById('grammarpeace-detect-tone');
-  const toneSelect = document.getElementById('grammarpeace-tone');
-  const detectedDiv = document.getElementById('grammarpeace-detected-tone');
-  const detectedValue = document.getElementById('grammarpeace-detected-tone-value');
-
-  if (!detectBtn || !toneSelect) return;
-
-  // Show loading state
-  const originalText = detectBtn.textContent;
-  detectBtn.textContent = '...';
-  detectBtn.disabled = true;
-
-  try {
-    const response = await sendMessageWithRetry({
-      action: 'detectTone',
-      text: selectedText
-    });
-
-    if (response && response.success) {
-      // Set the detected tone
-      toneSelect.value = response.tone;
-
-      // Show detected tone badge
-      if (detectedDiv && detectedValue) {
-        const toneLabels = {
-          professional: 'Professional',
-          casual: 'Casual',
-          friendly: 'Friendly',
-          formal: 'Formal',
-          concise: 'Concise'
-        };
-        detectedValue.textContent = toneLabels[response.tone] || response.tone;
-        detectedDiv.style.display = 'block';
-      }
-
-      detectBtn.textContent = '✓';
-    } else {
-      detectBtn.textContent = '!';
-    }
-  } catch (e) {
-    detectBtn.textContent = '!';
-  } finally {
-    detectBtn.disabled = false;
-    setTimeout(() => {
-      detectBtn.textContent = originalText;
-    }, 1500);
+  // Next to the text when it fits, always fully on screen.
+  function placePanel() {
+    if (!panel) return;
+    const { width, height } = panel.el.getBoundingClientRect();
+    const { x, y } = panel.point;
+    const below = y + 12;
+    const above = y - height - 28;
+    const top = below + height <= innerHeight - 8 ? below : above >= 8 ? above : innerHeight - height - 8;
+    panel.el.style.left = `${Math.max(8, Math.min(x - 40, innerWidth - width - 8))}px`;
+    panel.el.style.top = `${Math.max(8, top)}px`;
   }
-}
 
-// Handle save preset button
-async function handleSavePreset() {
-  const langSelect = document.getElementById('grammarpeace-language');
-  const toneSelect = document.getElementById('grammarpeace-tone');
-
-  const language = langSelect ? langSelect.value : 'auto';
-  const tone = toneSelect ? toneSelect.value : 'professional';
-
-  const languageNames = {
-    auto: 'Auto', en: 'EN', es: 'ES', fr: 'FR', de: 'DE', it: 'IT',
-    pt: 'PT', ru: 'RU', ja: 'JA', ko: 'KO', zh: 'ZH', ar: 'AR',
-    hi: 'HI', tr: 'TR', nl: 'NL', pl: 'PL'
-  };
-
-  const toneNames = {
-    professional: 'Pro', casual: 'Casual', friendly: 'Friendly',
-    formal: 'Formal', concise: 'Concise', clear: 'Clear'
-  };
-
-  const name = `${languageNames[language] || language} - ${toneNames[tone] || tone}`;
-
-  const preset = await savePreset(name, { language, tone });
-  if (preset) {
-    loadPresetsDropdown();
-
-    // Brief visual feedback
-    const btn = document.getElementById('grammarpeace-save-preset');
-    if (btn) {
-      const original = btn.textContent;
-      btn.textContent = '✓';
-      setTimeout(() => { btn.textContent = original; }, 1000);
+  function panelKeys(event) {
+    if (event.key === 'Escape') {
+      const { target } = panel;
+      closePanel();
+      target.el?.focus?.({ preventScroll: true });
+    } else if (event.key === 'Enter' && !event.isComposing && !event.target.closest?.('button, select')) {
+      event.preventDefault();
+      panel.primary?.();
     }
   }
-}
 
-// New preset handling for More tab
-async function handleSavePresetNew() {
-  const langSelect = document.getElementById('grammarpeace-preset-lang');
-  const toneSelect = document.getElementById('grammarpeace-preset-tone');
+  function setBody(...content) {
+    panel.body.replaceChildren(...content.flat());
+    placePanel();
+  }
 
-  const language = langSelect ? langSelect.value : 'auto';
-  const tone = toneSelect ? toneSelect.value : 'professional';
+  function setFooter(...content) {
+    panel.footer.replaceChildren(...content.flat().filter(Boolean));
+    panel.footer.hidden = !content.length;
+    if (!content.length) panel.primary = null;
+  }
 
-  const languageNames = {
-    auto: 'Auto-detect', en: 'English', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian',
-    pt: 'Portuguese', ru: 'Russian', ja: 'Japanese', ko: 'Korean', zh: 'Chinese', ar: 'Arabic',
-    hi: 'Hindi', tr: 'Turkish', nl: 'Dutch', pl: 'Polish'
-  };
-
-  const toneNames = {
-    professional: 'Professional', casual: 'Casual', friendly: 'Friendly',
-    formal: 'Formal', concise: 'Concise'
-  };
-
-  const name = `${languageNames[language]} + ${toneNames[tone]}`;
-
-  const preset = await savePreset(name, { language, tone });
-  if (preset) {
-    renderPresetsList();
-
-    // Brief visual feedback
-    const btn = document.getElementById('grammarpeace-save-preset');
-    if (btn) {
-      const original = btn.textContent;
-      btn.textContent = 'Saved!';
-      setTimeout(() => { btn.textContent = original; }, 1500);
+  function showTab(tab) {
+    panel.tab = tab;
+    for (const el of panel.tabs) el.setAttribute('aria-selected', String(el.dataset.tab === tab));
+    panel.options.replaceChildren(...tabOptions(tab));
+    panel.options.hidden = !panel.options.childElementCount;
+    setFooter();
+    if (tab === 'history') return showHistory();
+    if (tab === 'more') return showMore();
+    if (tab === 'tone' && !panel.tone) {
+      return setBody(h('div', { class: 'row between', style: 'margin:0' },
+        h('span', { class: 'note' }, 'Pick a tone to rewrite your text.'),
+        h('button', { class: 'btn small', onclick: detectTone }, 'Detect current')));
     }
-  }
-}
-
-async function renderPresetsList() {
-  const listContainer = document.getElementById('grammarpeace-presets-list');
-  if (!listContainer) return;
-
-  const presets = await getPresets();
-
-  if (presets.length === 0) {
-    listContainer.innerHTML = '<p class="grammarpeace-presets-empty">No presets saved yet</p>';
-    return;
+    run();
   }
 
-  const languageNames = {
-    auto: 'Auto', en: 'EN', es: 'ES', fr: 'FR', de: 'DE', it: 'IT',
-    pt: 'PT', ru: 'RU', ja: 'JA', ko: 'KO', zh: 'ZH', ar: 'AR',
-    hi: 'HI', tr: 'TR', nl: 'NL', pl: 'PL'
-  };
-
-  const toneNames = {
-    professional: 'Pro', casual: 'Casual', friendly: 'Friendly',
-    formal: 'Formal', concise: 'Concise'
-  };
-
-  let html = '';
-  for (const preset of presets) {
-    const langLabel = languageNames[preset.language] || preset.language;
-    const toneLabel = toneNames[preset.tone] || preset.tone;
-    html += `
-      <div class="grammarpeace-preset-item" data-id="${preset.id}">
-        <div class="grammarpeace-preset-info">
-          <span class="grammarpeace-preset-lang">${langLabel}</span>
-          <span class="grammarpeace-preset-tone">${toneLabel}</span>
-        </div>
-        <div class="grammarpeace-preset-actions">
-          <button class="grammarpeace-btn-small grammarpeace-preset-apply" data-id="${preset.id}" title="Apply this preset">Apply</button>
-          <button class="grammarpeace-btn-small grammarpeace-preset-delete" data-id="${preset.id}" title="Delete this preset">×</button>
-        </div>
-      </div>
-    `;
-  }
-
-  listContainer.innerHTML = html;
-
-  // Add event listeners for apply buttons
-  listContainer.querySelectorAll('.grammarpeace-preset-apply').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const id = parseInt(btn.dataset.id);
-      const presets = await getPresets();
-      const preset = presets.find(p => p.id === id);
-      if (preset) {
-        // Apply to main language selector
-        const langSelect = document.getElementById('grammarpeace-language');
-        if (langSelect && preset.language) {
-          langSelect.value = preset.language;
-        }
-        // Apply to tone selector
-        const toneSelect = document.getElementById('grammarpeace-tone');
-        if (toneSelect && preset.tone) {
-          toneSelect.value = preset.tone;
-        }
-        // Visual feedback
-        btn.textContent = 'Applied!';
-        setTimeout(() => { btn.textContent = 'Apply'; }, 1000);
-      }
-    });
-  });
-
-  // Add event listeners for delete buttons
-  listContainer.querySelectorAll('.grammarpeace-preset-delete').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const id = parseInt(btn.dataset.id);
-      await deletePreset(id);
-      renderPresetsList();
-    });
-  });
-}
-
-async function saveToHistory(original, result, actionType) {
-  if (!chrome.runtime?.id) return;
-
-  try {
-    const data = await new Promise(resolve => {
-      chrome.storage.local.get(['history'], resolve);
-    });
-
-    const history = data.history || [];
-    const newItem = {
-      id: Date.now(),
-      original: original.substring(0, 500), // Limit size
-      result: result.substring(0, 500),
-      actionType: actionType, // 'grammar', 'improve', 'tone', 'translate'
-      timestamp: new Date().toISOString()
-    };
-
-    history.unshift(newItem);
-    if (history.length > MAX_HISTORY_ITEMS) {
-      history.pop();
+  function tabOptions(tab) {
+    if (tab === 'fix') {
+      return [select({ auto: 'Auto-detect', ...LANGUAGES }, panel.language, 'Language of the text', value => {
+        panel.language = value;
+        run();
+      })];
     }
-
-    await chrome.storage.local.set({ history });
-  } catch (e) {
-    // Silently fail
-  }
-}
-
-async function getHistory() {
-  if (!chrome.runtime?.id) return [];
-
-  try {
-    const data = await new Promise(resolve => {
-      chrome.storage.local.get(['history'], resolve);
-    });
-    return data.history || [];
-  } catch (e) {
+    if (tab === 'tone') {
+      return Object.entries(TONES).map(([id, name]) => h('button', {
+        class: 'chip', 'data-tone': id, 'aria-pressed': String(panel.tone === id), onclick: () => pickTone(id)
+      }, name));
+    }
+    if (tab === 'translate') {
+      return [
+        select({ auto: 'Auto-detect', ...LANGUAGES }, panel.from, 'Translate from', value => { panel.from = value; run(); }),
+        h('span', {}, 'to'),
+        select(LANGUAGES, panel.to, 'Translate to', value => { panel.to = value; run(); })
+      ];
+    }
     return [];
   }
-}
 
-async function clearHistory() {
-  if (!chrome.runtime?.id) return;
-
-  try {
-    await chrome.storage.local.set({ history: [] });
-  } catch (e) {
-    // Silently fail
-  }
-}
-
-// Render history list in the panel
-async function renderHistoryList() {
-  const historyList = document.getElementById('grammarpeace-history-list');
-  if (!historyList) return;
-
-  const history = await getHistory();
-
-  if (history.length === 0) {
-    historyList.innerHTML = '<p class="grammarpeace-history-empty">No history yet</p>';
-    return;
+  function pickTone(tone) {
+    panel.tone = tone;
+    for (const el of panel.options.querySelectorAll('.chip')) el.setAttribute('aria-pressed', String(el.dataset.tone === tone));
+    run();
   }
 
-  const actionLabels = {
-    grammar: 'Grammar',
-    improve: 'Improve',
-    tone: 'Tone',
-    translate: 'Translate'
-  };
+  // MARK: AI requests
 
-  let html = '';
-  for (const item of history) {
-    const date = new Date(item.timestamp);
-    const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-
-    html += `
-      <div class="grammarpeace-history-item" data-id="${item.id}">
-        <div class="grammarpeace-history-meta">
-          <span class="grammarpeace-history-type">${actionLabels[item.actionType] || item.actionType}</span>
-          <span class="grammarpeace-history-time">${dateStr} ${timeStr}</span>
-        </div>
-        <div class="grammarpeace-history-original">${escapeHtml(item.original.substring(0, 100))}${item.original.length > 100 ? '...' : ''}</div>
-        <div class="grammarpeace-history-result">${escapeHtml(item.result.substring(0, 100))}${item.result.length > 100 ? '...' : ''}</div>
-        <button class="grammarpeace-btn-small grammarpeace-history-use" data-result="${escapeHtml(item.result)}">Use</button>
-      </div>
-    `;
+  function request() {
+    const { target: { text }, tab } = panel;
+    if (tab === 'fix') return { task: 'grammar', text, language: panel.language };
+    if (tab === 'improve') return { task: 'tone', text, tone: 'clear' };
+    if (tab === 'tone') return { task: 'tone', text, tone: panel.tone };
+    return { task: 'translate', text, from: panel.from, to: panel.to };
   }
 
-  historyList.innerHTML = html;
-
-  // Add click handlers for "Use" buttons
-  historyList.querySelectorAll('.grammarpeace-history-use').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      const result = e.target.getAttribute('data-result');
-      navigator.clipboard.writeText(result).then(() => {
-        e.target.textContent = 'Copied!';
-        setTimeout(() => {
-          e.target.textContent = 'Use';
-        }, 1500);
-      });
-    });
-  });
-}
-
-// Toggle diff view
-function toggleDiffView() {
-  showDiffView = !showDiffView;
-  const correctedTextDiv = document.getElementById('grammarpeace-corrected-text');
-  const diffToggleBtn = document.getElementById('grammarpeace-diff-toggle');
-
-  if (!correctedTextDiv || !lastCorrectedText) return;
-
-  if (showDiffView) {
-    correctedTextDiv.innerHTML = generateDiffHtml(selectedText, lastCorrectedText);
-    if (diffToggleBtn) {
-      diffToggleBtn.classList.add('active');
-      diffToggleBtn.textContent = 'Plain';
-    }
-  } else {
-    correctedTextDiv.textContent = lastCorrectedText;
-    if (diffToggleBtn) {
-      diffToggleBtn.classList.remove('active');
-      diffToggleBtn.textContent = 'Diff';
+  async function send(message) {
+    const refresh = 'GrammarPeace was updated. Refresh this page to keep using it.';
+    if (!isAlive()) return { success: false, error: refresh };
+    try {
+      return await chrome.runtime.sendMessage({ action: 'run', ...message }) || { success: false, error: 'No answer came back. Try again.' };
+    } catch {
+      return { success: false, error: isAlive() ? 'Something went wrong. Try again.' : refresh };
     }
   }
-}
 
-async function showGrammarPanel(x, y) {
-
-  // Validate extension context before showing panel
-  const isValid = await validateExtensionContext();
-  if (!isValid) {
-    alert('GrammarPeace: Extension was reloaded.\n\nPlease refresh this page (F5) to continue using the extension.');
-    return;
-  }
-
-  hideGrammarPanel();
-  hideFloatingButton();
-
-  // Calculate initial stats
-  const stats = getTextStats(selectedText);
-
-  grammarPanel = document.createElement('div');
-  grammarPanel.id = 'grammarpeace-panel';
-  grammarPanel.innerHTML = `
-    <div class="grammarpeace-header">
-      <div class="grammarpeace-header-left">
-        <h3>GrammarPeace</h3>
-        <span class="grammarpeace-stats">${stats.words} words, ${stats.chars} chars</span>
-      </div>
-      <button id="grammarpeace-close" class="grammarpeace-close-btn">&times;</button>
-    </div>
-    <div class="grammarpeace-tabs">
-      <button class="grammarpeace-tab active" data-tab="grammar">Grammar</button>
-      <button class="grammarpeace-tab" data-tab="tone">Tone</button>
-      <button class="grammarpeace-tab" data-tab="translate">Translate</button>
-      <button class="grammarpeace-tab" data-tab="history">History</button>
-      <button class="grammarpeace-tab" data-tab="more">More</button>
-    </div>
-    <div class="grammarpeace-content">
-      <!-- Grammar Tab -->
-      <div id="grammarpeace-tab-grammar" class="grammarpeace-tab-content active">
-        <div class="grammarpeace-controls">
-          <select id="grammarpeace-language" class="grammarpeace-select">
-            <option value="auto">Auto-detect</option>
-            <option value="en">English</option>
-            <option value="es">Spanish</option>
-            <option value="fr">French</option>
-            <option value="de">German</option>
-            <option value="it">Italian</option>
-            <option value="pt">Portuguese</option>
-            <option value="ru">Russian</option>
-            <option value="ja">Japanese</option>
-            <option value="ko">Korean</option>
-            <option value="zh">Chinese</option>
-            <option value="ar">Arabic</option>
-            <option value="hi">Hindi</option>
-            <option value="tr">Turkish</option>
-            <option value="nl">Dutch</option>
-            <option value="pl">Polish</option>
-          </select>
-          <button id="grammarpeace-check" class="grammarpeace-btn-primary">Check</button>
-          <button id="grammarpeace-improve" class="grammarpeace-btn">Improve</button>
-        </div>
-        <div class="grammarpeace-original">
-          <strong>Original:</strong>
-          <div class="grammarpeace-text">${escapeHtml(selectedText)}</div>
-        </div>
-        <div id="grammarpeace-result" class="grammarpeace-result" style="display: none;">
-          <div class="grammarpeace-result-header">
-            <strong>Corrected:</strong>
-            <div class="grammarpeace-result-header-buttons">
-              <button id="grammarpeace-diff-toggle" class="grammarpeace-btn-small" title="Toggle diff view">Diff</button>
-              <button id="grammarpeace-explain" class="grammarpeace-btn-small" title="Explain the corrections">Explain</button>
-            </div>
-          </div>
-          <div id="grammarpeace-corrected-text" class="grammarpeace-text"></div>
-          <div id="grammarpeace-explanation-section" class="grammarpeace-explanation-section" style="display: none;">
-            <div class="grammarpeace-explanation-header">
-              <strong>Explanation:</strong>
-              <button id="grammarpeace-close-explanation" class="grammarpeace-btn-small" title="Close explanation">Close</button>
-            </div>
-            <div id="grammarpeace-explanation-loading" class="grammarpeace-explanation-loading" style="display: none;">
-              <span class="grammarpeace-mini-spinner"></span> Analyzing corrections...
-            </div>
-            <div id="grammarpeace-explanation-content" class="grammarpeace-explanation-content"></div>
-          </div>
-          <div id="grammarpeace-alternatives-section" class="grammarpeace-alternatives-section" style="display: none;">
-            <div class="grammarpeace-alternatives-header">
-              <strong>Alternatives:</strong>
-              <button id="grammarpeace-get-alternatives" class="grammarpeace-btn-small" title="Get alternative suggestions">Get More</button>
-            </div>
-            <div id="grammarpeace-alternatives-loading" class="grammarpeace-alternatives-loading" style="display: none;">
-              <span class="grammarpeace-mini-spinner"></span> Loading alternatives...
-            </div>
-            <div id="grammarpeace-alternatives-list" class="grammarpeace-alternatives-list"></div>
-          </div>
-          <div class="grammarpeace-actions">
-            <button id="grammarpeace-copy" class="grammarpeace-btn">Copy</button>
-            <button id="grammarpeace-replace" class="grammarpeace-btn-primary">Replace</button>
-          </div>
-        </div>
-        <div id="grammarpeace-loading" class="grammarpeace-loading" style="display: none;">
-          <div class="grammarpeace-spinner"></div>
-          <p>Checking grammar...</p>
-        </div>
-        <div id="grammarpeace-error" class="grammarpeace-error" style="display: none;"></div>
-      </div>
-
-      <!-- Tone Tab -->
-      <div id="grammarpeace-tab-tone" class="grammarpeace-tab-content" style="display: none;">
-        <div class="grammarpeace-tone-detected" id="grammarpeace-detected-tone" style="display: none;">
-          <span>Detected: </span><strong id="grammarpeace-detected-tone-value"></strong>
-        </div>
-        <div class="grammarpeace-controls">
-          <label for="grammarpeace-tone">Tone:</label>
-          <select id="grammarpeace-tone" class="grammarpeace-select">
-            <option value="professional">Professional</option>
-            <option value="casual">Casual</option>
-            <option value="friendly">Friendly</option>
-            <option value="formal">Formal</option>
-            <option value="concise">Concise</option>
-            <option value="clear">Clear & Improved</option>
-          </select>
-          <button id="grammarpeace-detect-tone" class="grammarpeace-btn-small" title="Auto-detect tone">Detect</button>
-          <button id="grammarpeace-rewrite-tone" class="grammarpeace-btn-primary">Rewrite</button>
-        </div>
-        <div class="grammarpeace-original">
-          <strong>Original:</strong>
-          <div class="grammarpeace-text">${escapeHtml(selectedText)}</div>
-        </div>
-        <div id="grammarpeace-tone-result" class="grammarpeace-result" style="display: none;">
-          <strong>Rewritten:</strong>
-          <div id="grammarpeace-rewritten-text" class="grammarpeace-text"></div>
-          <div class="grammarpeace-actions">
-            <button id="grammarpeace-tone-copy" class="grammarpeace-btn">Copy</button>
-            <button id="grammarpeace-tone-replace" class="grammarpeace-btn-primary">Replace</button>
-          </div>
-        </div>
-        <div id="grammarpeace-tone-loading" class="grammarpeace-loading" style="display: none;">
-          <div class="grammarpeace-spinner"></div>
-          <p>Rewriting with tone...</p>
-        </div>
-        <div id="grammarpeace-tone-error" class="grammarpeace-error" style="display: none;"></div>
-      </div>
-
-      <!-- Translate Tab -->
-      <div id="grammarpeace-tab-translate" class="grammarpeace-tab-content" style="display: none;">
-        <div class="grammarpeace-controls">
-          <label for="grammarpeace-from-lang">From:</label>
-          <select id="grammarpeace-from-lang" class="grammarpeace-select">
-            <option value="auto">Auto-detect</option>
-            <option value="en">English</option>
-            <option value="es">Spanish</option>
-            <option value="fr">French</option>
-            <option value="de">German</option>
-            <option value="it">Italian</option>
-            <option value="pt">Portuguese</option>
-            <option value="ru">Russian</option>
-            <option value="ja">Japanese</option>
-            <option value="ko">Korean</option>
-            <option value="zh">Chinese</option>
-            <option value="ar">Arabic</option>
-            <option value="hi">Hindi</option>
-            <option value="tr">Turkish</option>
-            <option value="nl">Dutch</option>
-            <option value="pl">Polish</option>
-          </select>
-          <label for="grammarpeace-to-lang">To:</label>
-          <select id="grammarpeace-to-lang" class="grammarpeace-select">
-            <option value="en">English</option>
-            <option value="es">Spanish</option>
-            <option value="fr">French</option>
-            <option value="de">German</option>
-            <option value="it">Italian</option>
-            <option value="pt">Portuguese</option>
-            <option value="ru">Russian</option>
-            <option value="ja">Japanese</option>
-            <option value="ko">Korean</option>
-            <option value="zh">Chinese</option>
-            <option value="ar">Arabic</option>
-            <option value="hi">Hindi</option>
-            <option value="tr">Turkish</option>
-            <option value="nl">Dutch</option>
-            <option value="pl">Polish</option>
-          </select>
-          <button id="grammarpeace-translate" class="grammarpeace-btn-primary">Translate</button>
-        </div>
-        <div class="grammarpeace-original">
-          <strong>Original:</strong>
-          <div class="grammarpeace-text">${escapeHtml(selectedText)}</div>
-        </div>
-        <div id="grammarpeace-translate-result" class="grammarpeace-result" style="display: none;">
-          <strong>Translation:</strong>
-          <div id="grammarpeace-translated-text" class="grammarpeace-text"></div>
-          <div class="grammarpeace-actions">
-            <button id="grammarpeace-translate-copy" class="grammarpeace-btn">Copy</button>
-            <button id="grammarpeace-translate-replace" class="grammarpeace-btn-primary">Replace</button>
-          </div>
-        </div>
-        <div id="grammarpeace-translate-loading" class="grammarpeace-loading" style="display: none;">
-          <div class="grammarpeace-spinner"></div>
-          <p>Translating...</p>
-        </div>
-        <div id="grammarpeace-translate-error" class="grammarpeace-error" style="display: none;"></div>
-      </div>
-
-      <!-- History Tab -->
-      <div id="grammarpeace-tab-history" class="grammarpeace-tab-content" style="display: none;">
-        <div class="grammarpeace-history-header">
-          <span>Recent corrections</span>
-          <button id="grammarpeace-clear-history" class="grammarpeace-btn-small">Clear</button>
-        </div>
-        <div id="grammarpeace-history-list" class="grammarpeace-history-list">
-          <p class="grammarpeace-history-empty">No history yet</p>
-        </div>
-      </div>
-
-      <!-- More Tab -->
-      <div id="grammarpeace-tab-more" class="grammarpeace-tab-content" style="display: none;">
-        <div class="grammarpeace-section">
-          <div class="grammarpeace-section-title">Writing Statistics</div>
-          <div id="grammarpeace-writing-stats" class="grammarpeace-writing-stats">
-            ${renderWritingStats(selectedText)}
-          </div>
-        </div>
-
-        <div class="grammarpeace-divider"></div>
-
-        <div class="grammarpeace-section">
-          <div class="grammarpeace-section-title">Quick Presets</div>
-          <p class="grammarpeace-section-desc">Save your favorite language + tone combinations for quick access.</p>
-          <div class="grammarpeace-presets-manage">
-            <div class="grammarpeace-preset-create">
-              <select id="grammarpeace-preset-lang" class="grammarpeace-select">
-                <option value="auto">Auto-detect</option>
-                <option value="en">English</option>
-                <option value="es">Spanish</option>
-                <option value="fr">French</option>
-                <option value="de">German</option>
-                <option value="it">Italian</option>
-                <option value="pt">Portuguese</option>
-                <option value="ru">Russian</option>
-                <option value="ja">Japanese</option>
-                <option value="ko">Korean</option>
-                <option value="zh">Chinese</option>
-                <option value="ar">Arabic</option>
-                <option value="hi">Hindi</option>
-                <option value="tr">Turkish</option>
-                <option value="nl">Dutch</option>
-                <option value="pl">Polish</option>
-              </select>
-              <select id="grammarpeace-preset-tone" class="grammarpeace-select">
-                <option value="professional">Professional</option>
-                <option value="casual">Casual</option>
-                <option value="friendly">Friendly</option>
-                <option value="formal">Formal</option>
-                <option value="concise">Concise</option>
-              </select>
-              <button id="grammarpeace-save-preset" class="grammarpeace-btn-small" title="Save as preset">Save</button>
-            </div>
-            <div id="grammarpeace-presets-list" class="grammarpeace-presets-list">
-              <p class="grammarpeace-presets-empty">No presets saved yet</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-
-  // Position panel at top center of viewport
-  const panelWidth = 450;
-  const padding = 20;
-
-  const viewportHeight = window.innerHeight;
-  const viewportWidth = window.innerWidth;
-
-  // Center horizontally
-  const panelX = (viewportWidth - panelWidth) / 2;
-
-  // Position at top
-  const panelY = padding;
-
-  // Calculate max height (leave room for padding at bottom)
-  const maxHeight = viewportHeight - padding * 2;
-
-  // Apply positioning with fixed position and max-height
-  grammarPanel.style.cssText = `
-    position: fixed !important;
-    left: ${panelX}px !important;
-    top: ${panelY}px !important;
-    max-height: ${maxHeight}px !important;
-    width: 450px !important;
-    display: flex !important;
-    flex-direction: column !important;
-  `;
-
-  // Apply current theme
-  if (currentTheme === 'dark') {
-    grammarPanel.classList.add('dark-theme');
-  }
-
-  document.body.appendChild(grammarPanel);
-
-  // Load default settings with error handling
-  // Check if extension context is valid before accessing storage
-  if (chrome.runtime?.id) {
-    chrome.storage.sync.get(['defaultTone', 'defaultGrammarLang', 'defaultFromLang', 'defaultToLang'], (result) => {
-      // Check for chrome.runtime errors
-      if (chrome.runtime.lastError) {
-        console.warn('GrammarPeace: Could not load settings:', chrome.runtime.lastError.message);
-        return;
+  async function run() {
+    const current = panel;
+    const message = request();
+    const id = JSON.stringify(message);
+    current.running = id;
+    let answer = current.answers.get(id);
+    if (!answer) {
+      setFooter();
+      setBody(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), PROGRESS[current.tab]));
+      answer = await send(message);
+      if (answer.success) {
+        current.answers.set(id, answer);
+        if (!answer.unchanged) saveToHistory(message, answer.result, current.tab);
       }
-
-      // Safely set values only if elements exist
-      const languageSelect = document.getElementById('grammarpeace-language');
-      const toneSelect = document.getElementById('grammarpeace-tone');
-      const fromLangSelect = document.getElementById('grammarpeace-from-lang');
-      const toLangSelect = document.getElementById('grammarpeace-to-lang');
-
-      if (result.defaultGrammarLang && languageSelect) {
-        languageSelect.value = result.defaultGrammarLang;
-      }
-      if (result.defaultTone && toneSelect) {
-        toneSelect.value = result.defaultTone;
-      }
-      if (result.defaultFromLang && fromLangSelect) {
-        fromLangSelect.value = result.defaultFromLang;
-      }
-      if (result.defaultToLang && toLangSelect) {
-        toLangSelect.value = result.defaultToLang;
-      }
-    });
-  } else {
-    console.warn('GrammarPeace: Extension context invalidated, using default settings');
+    }
+    // The panel was closed or something else was picked in the meantime.
+    if (panel !== current || current.running !== id || !(current.tab in PROGRESS)) return;
+    if (answer.success) showAnswer(answer);
+    else showProblem(answer);
   }
 
-  // Add tab switching
-  const tabs = grammarPanel.querySelectorAll('.grammarpeace-tab');
-  tabs.forEach(tab => {
-    tab.addEventListener('click', () => {
-      // Remove active class from all tabs and contents
-      grammarPanel.querySelectorAll('.grammarpeace-tab').forEach(t => t.classList.remove('active'));
-      grammarPanel.querySelectorAll('.grammarpeace-tab-content').forEach(c => c.style.display = 'none');
-
-      // Add active class to clicked tab
-      tab.classList.add('active');
-
-      // Show corresponding content
-      const tabName = tab.getAttribute('data-tab');
-      const content = grammarPanel.querySelector(`#grammarpeace-tab-${tabName}`);
-      if (content) {
-        content.style.display = 'block';
-      }
-    });
-  });
-
-  // Add event listeners
-  const closeBtn = document.getElementById('grammarpeace-close');
-  closeBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-    hideGrammarPanel();
-  });
-
-  // Grammar tab event listeners
-  document.getElementById('grammarpeace-check').addEventListener('click', checkGrammar);
-  document.getElementById('grammarpeace-improve').addEventListener('click', improveText);
-
-  const copyBtn = document.getElementById('grammarpeace-copy');
-  const replaceBtn = document.getElementById('grammarpeace-replace');
-  const diffToggleBtn = document.getElementById('grammarpeace-diff-toggle');
-
-  if (copyBtn) copyBtn.addEventListener('click', copyToClipboard);
-  if (replaceBtn) replaceBtn.addEventListener('click', replaceText);
-  if (diffToggleBtn) diffToggleBtn.addEventListener('click', toggleDiffView);
-
-  // Alternatives event listener
-  const getAlternativesBtn = document.getElementById('grammarpeace-get-alternatives');
-  if (getAlternativesBtn) getAlternativesBtn.addEventListener('click', handleGetAlternatives);
-
-  // Explain errors event listeners
-  const explainBtn = document.getElementById('grammarpeace-explain');
-  const closeExplanationBtn = document.getElementById('grammarpeace-close-explanation');
-  if (explainBtn) explainBtn.addEventListener('click', handleExplainErrors);
-  if (closeExplanationBtn) closeExplanationBtn.addEventListener('click', closeExplanation);
-
-  // Presets event listeners (in More tab)
-  const savePresetBtn = document.getElementById('grammarpeace-save-preset');
-  if (savePresetBtn) {
-    savePresetBtn.addEventListener('click', handleSavePresetNew);
+  function showProblem(answer) {
+    setBody(h('p', { class: 'error', role: 'alert' }, answer.error));
+    setFooter(h('span', { class: 'space' }), answer.needsSetup
+      ? h('button', { class: 'btn primary', onclick: openSettings }, 'Open settings')
+      : h('button', { class: 'btn', onclick: run }, 'Try again'));
   }
 
-  // Load presets list when More tab is clicked
-  const moreTab = grammarPanel.querySelector('[data-tab="more"]');
-  if (moreTab) {
-    moreTab.addEventListener('click', () => {
-      renderPresetsList();
-    });
-  }
+  function showAnswer({ result, unchanged }) {
+    const { target, tab } = panel;
+    if (unchanged) {
+      setBody(h('p', { class: 'good' }, tab === 'fix' ? '✓ Looks good. No mistakes found.' : '✓ No changes needed.'));
+      return setFooter();
+    }
 
-  // Tone rewrite event listeners
-  document.getElementById('grammarpeace-rewrite-tone').addEventListener('click', rewriteWithTone);
-
-  const detectToneBtn = document.getElementById('grammarpeace-detect-tone');
-  if (detectToneBtn) detectToneBtn.addEventListener('click', handleDetectTone);
-
-  const toneCopyBtn = document.getElementById('grammarpeace-tone-copy');
-  const toneReplaceBtn = document.getElementById('grammarpeace-tone-replace');
-
-  if (toneCopyBtn) toneCopyBtn.addEventListener('click', copyToneResult);
-  if (toneReplaceBtn) toneReplaceBtn.addEventListener('click', replaceToneResult);
-
-  // Translate tab event listeners
-  document.getElementById('grammarpeace-translate').addEventListener('click', translateText);
-
-  const translateCopyBtn = document.getElementById('grammarpeace-translate-copy');
-  const translateReplaceBtn = document.getElementById('grammarpeace-translate-replace');
-
-  if (translateCopyBtn) translateCopyBtn.addEventListener('click', copyTranslation);
-  if (translateReplaceBtn) translateReplaceBtn.addEventListener('click', replaceWithTranslation);
-
-  // History tab event listeners
-  const clearHistoryBtn = document.getElementById('grammarpeace-clear-history');
-  if (clearHistoryBtn) {
-    clearHistoryBtn.addEventListener('click', async () => {
-      await clearHistory();
-      renderHistoryList();
-    });
-  }
-
-  // Load history when history tab is clicked
-  const historyTab = grammarPanel.querySelector('[data-tab="history"]');
-  if (historyTab) {
-    historyTab.addEventListener('click', () => {
-      renderHistoryList();
-    });
-  }
-
-  // Click outside to close (with small delay to prevent immediate closing)
-  setTimeout(() => {
-    document.addEventListener('click', handleOutsideClick);
-  }, 100);
-}
-
-function handleOutsideClick(event) {
-  if (grammarPanel && !grammarPanel.contains(event.target)) {
-    hideGrammarPanel();
-  }
-}
-
-function hideGrammarPanel() {
-  if (grammarPanel) {
-    document.removeEventListener('click', handleOutsideClick);
-    grammarPanel.remove();
-    grammarPanel = null;
-    isProcessing = false; // Reset processing flag when panel is closed
-  }
-}
-
-async function checkGrammar() {
-  // Prevent multiple simultaneous operations
-  if (isProcessing) {
-    return;
-  }
-
-  isProcessing = true;
-
-  const language = document.getElementById('grammarpeace-language').value;
-  const loadingDiv = document.getElementById('grammarpeace-loading');
-  const resultDiv = document.getElementById('grammarpeace-result');
-  const errorDiv = document.getElementById('grammarpeace-error');
-
-  // Show loading
-  loadingDiv.style.display = 'block';
-  resultDiv.style.display = 'none';
-  errorDiv.style.display = 'none';
-
-  try {
-    // Send message to background script with retry logic
-    const response = await sendMessageWithRetry({
-      action: 'checkGrammar',
-      text: selectedText,
-      language: language
-    });
-
-    loadingDiv.style.display = 'none';
-
-    if (response && response.success) {
-      if (response.noChanges) {
-        // Show success message when no changes needed
-        const resultContent = document.getElementById('grammarpeace-corrected-text');
-        resultContent.innerHTML = `<div style="color: var(--gw-success-text); font-weight: 500; padding: 12px; background: var(--gw-success-bg); border-radius: 6px; text-align: center;">✓ ${response.message}</div>`;
-        // Hide the action buttons and diff toggle since there's nothing to copy/replace
-        const actions = resultDiv.querySelector('.grammarpeace-actions');
-        const diffBtn = document.getElementById('grammarpeace-diff-toggle');
-        if (actions) actions.style.display = 'none';
-        if (diffBtn) diffBtn.style.display = 'none';
-        lastCorrectedText = '';
-        resultDiv.style.display = 'block';
+    const output = h('div', { class: 'result', dir: 'auto' });
+    const extra = h('div', {});
+    const canCompare = tab !== 'translate';
+    const draw = () => {
+      if (canCompare && panel.showChanges) {
+        output.replaceChildren(...GP.diff(target.text, panel.result).map(({ type, text }) =>
+          type === 'same' ? text : h(type === 'add' ? 'ins' : 'del', {}, text)));
       } else {
-        // Reset diff view state
-        showDiffView = false;
-        lastCorrectedText = response.correctedText;
+        output.textContent = panel.result;
+      }
+    };
+    panel.result = result;
+    draw();
+    setBody(output, extra);
 
-        // Show corrected text with action buttons
-        document.getElementById('grammarpeace-corrected-text').textContent = response.correctedText;
-        const actions = resultDiv.querySelector('.grammarpeace-actions');
-        const diffBtn = document.getElementById('grammarpeace-diff-toggle');
-        if (actions) actions.style.display = 'flex';
-        if (diffBtn) {
-          diffBtn.style.display = 'inline-block';
-          diffBtn.classList.remove('active');
-          diffBtn.textContent = 'Diff';
+    const copy = h('button', { class: 'btn', onclick: () => copyText(panel.result, copy) }, 'Copy');
+    const quiet = canCompare && [
+      h('button', {
+        class: 'btn quiet', onclick: event => {
+          panel.showChanges = !panel.showChanges;
+          event.currentTarget.textContent = panel.showChanges ? 'Hide edits' : 'Show edits';
+          draw();
         }
-
-        // Show alternatives section (reset state)
-        const altSection = document.getElementById('grammarpeace-alternatives-section');
-        const altList = document.getElementById('grammarpeace-alternatives-list');
-        const altLoading = document.getElementById('grammarpeace-alternatives-loading');
-        if (altSection) {
-          altSection.style.display = 'block';
-          if (altList) altList.innerHTML = '';
-          if (altLoading) altLoading.style.display = 'none';
-        }
-
-        resultDiv.style.display = 'block';
-
-        // Save to history
-        saveToHistory(selectedText, response.correctedText, 'grammar');
-      }
-    } else if (response && response.error) {
-      showError(response.error);
+      }, panel.showChanges ? 'Hide edits' : 'Show edits'),
+      h('button', { class: 'btn quiet', onclick: event => explain(event.currentTarget, extra) }, 'Explain'),
+      h('button', { class: 'btn quiet', onclick: event => alternatives(event.currentTarget, extra, draw) }, 'Rephrase')
+    ];
+    panel.primary = target.editable ? replace : () => copyText(panel.result, copy);
+    if (target.editable) {
+      setFooter(quiet, h('span', { class: 'space' }), copy,
+        h('button', { class: 'btn primary', title: 'Replace (Enter)', onclick: replace }, 'Replace'));
     } else {
-      showError('Failed to check grammar. Please refresh the page and try again.');
+      copy.classList.add('primary');
+      setFooter(quiet, h('span', { class: 'space' }), copy);
     }
-  } catch (error) {
-    loadingDiv.style.display = 'none';
-    showError(error.message || 'An error occurred');
-  } finally {
-    isProcessing = false;
-  }
-}
-
-async function improveText() {
-  // Prevent multiple simultaneous operations
-  if (isProcessing) {
-    return;
+    placePanel();
   }
 
-  isProcessing = true;
+  async function withExtra(button, extra, loading, message, show) {
+    const current = panel;
+    button.disabled = true;
+    extra.className = 'extra';
+    extra.replaceChildren(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), loading));
+    placePanel();
+    const answer = await send({ ...message, text: current.target.text, result: current.result });
+    button.disabled = false;
+    if (panel !== current || !extra.isConnected) return;
+    extra.replaceChildren(...(answer.success ? show(answer) : [h('p', { class: 'error' }, answer.error)]));
+    placePanel();
+    extra.scrollIntoView({ block: 'nearest' });
+  }
 
-  const loadingDiv = document.getElementById('grammarpeace-loading');
-  const resultDiv = document.getElementById('grammarpeace-result');
-  const errorDiv = document.getElementById('grammarpeace-error');
-
-  // Show loading
-  loadingDiv.style.display = 'block';
-  resultDiv.style.display = 'none';
-  errorDiv.style.display = 'none';
-
-  // Update loading text
-  const loadingText = loadingDiv.querySelector('p');
-  if (loadingText) loadingText.textContent = 'Improving text...';
-
-  try {
-    // Send message to background script with 'clear' tone for improvement
-    const response = await sendMessageWithRetry({
-      action: 'rewriteWithTone',
-      text: selectedText,
-      tone: 'clear'
+  function explain(button, extra) {
+    return withExtra(button, extra, 'Looking at the changes...', { task: 'explain' }, ({ explanation }) => {
+      const lines = explanation.split('\n').map(line => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+      return [h('p', { class: 'title' }, 'What changed'), h('ul', {}, lines.map(line => h('li', {}, line)))];
     });
-
-    loadingDiv.style.display = 'none';
-
-    // Reset loading text
-    if (loadingText) loadingText.textContent = 'Checking grammar...';
-
-    if (response && response.success) {
-      // Reset diff view state
-      showDiffView = false;
-      lastCorrectedText = response.rewrittenText;
-
-      // Show improved text with action buttons
-      document.getElementById('grammarpeace-corrected-text').textContent = response.rewrittenText;
-      const actions = resultDiv.querySelector('.grammarpeace-actions');
-      const diffBtn = document.getElementById('grammarpeace-diff-toggle');
-      if (actions) actions.style.display = 'flex';
-      if (diffBtn) {
-        diffBtn.style.display = 'inline-block';
-        diffBtn.classList.remove('active');
-        diffBtn.textContent = 'Diff';
-      }
-      resultDiv.style.display = 'block';
-
-      // Update the label to show "Improved:" instead of "Corrected:"
-      const strongLabel = resultDiv.querySelector('.grammarpeace-result-header strong');
-      if (strongLabel) strongLabel.textContent = 'Improved:';
-
-      // Save to history
-      saveToHistory(selectedText, response.rewrittenText, 'improve');
-    } else if (response && response.error) {
-      showError(response.error);
-    } else {
-      showError('Failed to improve text. Please refresh the page and try again.');
-    }
-  } catch (error) {
-    loadingDiv.style.display = 'none';
-    showError(error.message || 'An error occurred');
-  } finally {
-    isProcessing = false;
-  }
-}
-
-async function handleGetAlternatives() {
-  const altLoading = document.getElementById('grammarpeace-alternatives-loading');
-  const altList = document.getElementById('grammarpeace-alternatives-list');
-  const altBtn = document.getElementById('grammarpeace-get-alternatives');
-  const correctedText = document.getElementById('grammarpeace-corrected-text').textContent;
-  const language = document.getElementById('grammarpeace-language').value;
-
-  if (!correctedText || !selectedText) {
-    return;
   }
 
-  // Show loading state
-  if (altBtn) altBtn.disabled = true;
-  if (altLoading) altLoading.style.display = 'block';
-  if (altList) altList.innerHTML = '';
-
-  try {
-    const response = await sendMessageWithRetry({
-      action: 'getAlternatives',
-      text: selectedText,
-      correctedText: correctedText,
-      language: language
-    });
-
-    if (altLoading) altLoading.style.display = 'none';
-
-    if (response && response.success && response.alternatives.length > 0) {
-      renderAlternatives(response.alternatives);
-    } else if (response && response.error) {
-      if (altList) altList.innerHTML = `<div class="grammarpeace-alternatives-error">Failed to get alternatives: ${escapeHtml(response.error)}</div>`;
-    } else {
-      if (altList) altList.innerHTML = '<div class="grammarpeace-alternatives-error">No alternatives available.</div>';
-    }
-  } catch (error) {
-    if (altLoading) altLoading.style.display = 'none';
-    if (altList) altList.innerHTML = `<div class="grammarpeace-alternatives-error">Error: ${escapeHtml(error.message)}</div>`;
-  } finally {
-    if (altBtn) altBtn.disabled = false;
-  }
-}
-
-function renderAlternatives(alternatives) {
-  const altList = document.getElementById('grammarpeace-alternatives-list');
-  if (!altList) return;
-
-  altList.innerHTML = alternatives.map((alt, index) => `
-    <div class="grammarpeace-alternative-item" data-index="${index}">
-      <div class="grammarpeace-alternative-text">${escapeHtml(alt)}</div>
-      <div class="grammarpeace-alternative-actions">
-        <button class="grammarpeace-btn-small grammarpeace-alt-use" data-alt="${escapeHtml(alt)}" title="Use this version">Use</button>
-        <button class="grammarpeace-btn-small grammarpeace-alt-copy" data-alt="${escapeHtml(alt)}" title="Copy to clipboard">Copy</button>
-      </div>
-    </div>
-  `).join('');
-
-  // Add event listeners
-  altList.querySelectorAll('.grammarpeace-alt-use').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const altText = btn.dataset.alt;
-      document.getElementById('grammarpeace-corrected-text').textContent = altText;
-      lastCorrectedText = altText;
-      // Reset diff if active
-      showDiffView = false;
-      const diffBtn = document.getElementById('grammarpeace-diff-toggle');
-      if (diffBtn) {
-        diffBtn.classList.remove('active');
-        diffBtn.textContent = 'Diff';
-      }
-    });
-  });
-
-  altList.querySelectorAll('.grammarpeace-alt-copy').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const altText = btn.dataset.alt;
-      try {
-        await navigator.clipboard.writeText(altText);
-        const origText = btn.textContent;
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = origText; }, 1500);
-      } catch (err) {
-        btn.textContent = 'Failed';
-        setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
-      }
-    });
-  });
-}
-
-async function handleExplainErrors() {
-  const explainSection = document.getElementById('grammarpeace-explanation-section');
-  const explainLoading = document.getElementById('grammarpeace-explanation-loading');
-  const explainContent = document.getElementById('grammarpeace-explanation-content');
-  const explainBtn = document.getElementById('grammarpeace-explain');
-  const correctedText = document.getElementById('grammarpeace-corrected-text').textContent;
-  const language = document.getElementById('grammarpeace-language').value;
-
-  if (!correctedText || !selectedText) {
-    return;
+  function alternatives(button, extra, draw) {
+    return withExtra(button, extra, 'Writing other versions...', { task: 'alternatives' }, ({ alternatives: options }) =>
+      options.map(option => h('div', { class: 'card' },
+        h('p', {}, option),
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', {
+            class: 'btn small', onclick: () => {
+              panel.result = GP.keepEdges(panel.target.text, option);
+              draw();
+              panel.body.scrollTop = 0;
+            }
+          }, 'Use this'),
+          h('button', { class: 'btn small', onclick: event => copyText(option, event.currentTarget) }, 'Copy')))));
   }
 
-  // Show section and loading state
-  if (explainSection) explainSection.style.display = 'block';
-  if (explainBtn) explainBtn.disabled = true;
-  if (explainLoading) explainLoading.style.display = 'block';
-  if (explainContent) explainContent.innerHTML = '';
-
-  try {
-    const response = await sendMessageWithRetry({
-      action: 'explainErrors',
-      text: selectedText,
-      correctedText: correctedText,
-      language: language
-    });
-
-    if (explainLoading) explainLoading.style.display = 'none';
-
-    if (response && response.success && response.explanation) {
-      // Format the explanation with proper line breaks
-      const formatted = formatExplanation(response.explanation);
-      if (explainContent) explainContent.innerHTML = formatted;
-    } else if (response && response.error) {
-      if (explainContent) explainContent.innerHTML = `<div class="grammarpeace-explanation-error">${escapeHtml(response.error)}</div>`;
-    } else {
-      if (explainContent) explainContent.innerHTML = '<div class="grammarpeace-explanation-error">Unable to generate explanation.</div>';
-    }
-  } catch (error) {
-    if (explainLoading) explainLoading.style.display = 'none';
-    if (explainContent) explainContent.innerHTML = `<div class="grammarpeace-explanation-error">${escapeHtml(error.message)}</div>`;
-  } finally {
-    if (explainBtn) explainBtn.disabled = false;
-  }
-}
-
-function formatExplanation(text) {
-  // Convert bullet points and line breaks to HTML
-  const lines = text.split('\n').filter(line => line.trim());
-  const formatted = lines.map(line => {
-    const trimmed = line.trim();
-    // Check if it's a bullet point
-    if (trimmed.startsWith('•') || trimmed.startsWith('-') || trimmed.startsWith('*')) {
-      const content = trimmed.replace(/^[•\-\*]\s*/, '');
-      return `<div class="grammarpeace-explanation-bullet">${escapeHtml(content)}</div>`;
-    }
-    // Check if it's a numbered item
-    if (/^\d+[\.\)]\s/.test(trimmed)) {
-      const content = trimmed.replace(/^\d+[\.\)]\s*/, '');
-      return `<div class="grammarpeace-explanation-bullet">${escapeHtml(content)}</div>`;
-    }
-    return `<div class="grammarpeace-explanation-line">${escapeHtml(trimmed)}</div>`;
-  });
-  return formatted.join('');
-}
-
-function closeExplanation() {
-  const explainSection = document.getElementById('grammarpeace-explanation-section');
-  if (explainSection) explainSection.style.display = 'none';
-}
-
-async function rewriteWithTone() {
-  // Prevent multiple simultaneous operations
-  if (isProcessing) {
-    return;
+  async function detectTone(event) {
+    const button = event.currentTarget;
+    const current = panel;
+    button.disabled = true;
+    button.textContent = 'Checking...';
+    const answer = await send({ task: 'detectTone', text: current.target.text });
+    if (panel !== current || current.tab !== 'tone' || current.tone) return;
+    setBody(answer.success
+      ? h('p', {}, 'Right now it sounds ', h('b', {}, TONES[answer.tone].toLowerCase()), '. Pick a tone to change it.')
+      : h('p', { class: 'error' }, answer.error));
   }
 
-  isProcessing = true;
+  // MARK: Using the answer
 
-  const tone = document.getElementById('grammarpeace-tone').value;
-  const loadingDiv = document.getElementById('grammarpeace-tone-loading');
-  const resultDiv = document.getElementById('grammarpeace-tone-result');
-  const errorDiv = document.getElementById('grammarpeace-tone-error');
-
-  // Show loading
-  loadingDiv.style.display = 'block';
-  resultDiv.style.display = 'none';
-  errorDiv.style.display = 'none';
-
-  try {
-    // Send message to background script with retry logic
-    const response = await sendMessageWithRetry({
-      action: 'rewriteWithTone',
-      text: selectedText,
-      tone: tone
-    });
-
-    loadingDiv.style.display = 'none';
-
-    if (response && response.success) {
-      document.getElementById('grammarpeace-rewritten-text').textContent = response.rewrittenText;
-      resultDiv.style.display = 'block';
-
-      // Save to history
-      saveToHistory(selectedText, response.rewrittenText, 'tone');
-    } else if (response && response.error) {
-      showToneError(response.error);
-    } else {
-      showToneError('Failed to rewrite with tone. Please refresh the page and try again.');
-    }
-  } catch (error) {
-    loadingDiv.style.display = 'none';
-    showToneError(error.message || 'An error occurred');
-  } finally {
-    isProcessing = false;
-  }
-}
-
-function showError(message) {
-  const errorDiv = document.getElementById('grammarpeace-error');
-  errorDiv.textContent = message;
-  errorDiv.style.display = 'block';
-}
-
-function showToneError(message) {
-  const errorDiv = document.getElementById('grammarpeace-tone-error');
-  errorDiv.textContent = message;
-  errorDiv.style.display = 'block';
-}
-
-function copyToClipboard() {
-  const correctedText = document.getElementById('grammarpeace-corrected-text').textContent;
-  navigator.clipboard.writeText(correctedText).then(() => {
-    const btn = document.getElementById('grammarpeace-copy');
-    const originalText = btn.textContent;
-    btn.textContent = 'Copied!';
-    setTimeout(() => {
-      btn.textContent = originalText;
-    }, 2000);
-  }).catch(err => {
-    showError('Failed to copy to clipboard');
-  });
-}
-
-function replaceText() {
-  const correctedText = document.getElementById('grammarpeace-corrected-text').textContent;
-
-  // Try multiple strategies to replace text
-  let replaced = false;
-
-  // Strategy 1: Use stored originalElement if it's editable
-  if (originalElement && document.body.contains(originalElement)) {
-
-    // Focus the element first
+  async function copyText(text, button) {
+    const label = button?.textContent;
+    let copied = true;
     try {
-      originalElement.focus();
-    } catch (e) {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      copied = copyTheOldWay(text);
     }
-
-    // Check if it's a textarea or input
-    if (originalElement.tagName === 'TEXTAREA' || originalElement.tagName === 'INPUT') {
-      try {
-        const start = originalElement.selectionStart;
-        const end = originalElement.selectionEnd;
-        const text = originalElement.value;
-
-        // Replace the text
-        originalElement.value = text.substring(0, start) + correctedText + text.substring(end);
-        originalElement.selectionStart = originalElement.selectionEnd = start + correctedText.length;
-
-        // Trigger input event for frameworks like React
-        originalElement.dispatchEvent(new Event('input', { bubbles: true }));
-        originalElement.dispatchEvent(new Event('change', { bubbles: true }));
-
-        replaced = true;
-        hideGrammarPanel();
-        return;
-      } catch (e) {
-      }
-    }
-
-    // Check if it's contentEditable
-    if (originalElement.isContentEditable) {
-      try {
-        // Try to restore selection
-        if (selectionRange) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(selectionRange);
-        }
-
-        // Use execCommand to insert text
-        const success = document.execCommand('insertText', false, correctedText);
-        if (success) {
-          replaced = true;
-          hideGrammarPanel();
-          return;
-        }
-      } catch (e) {
-      }
-    }
+    if (!button) return copied;
+    button.textContent = copied ? 'Copied' : "Couldn't copy";
+    setTimeout(() => { button.textContent = label; }, 1500);
+    return copied;
   }
 
-  // Strategy 2: Try current activeElement
-  if (!replaced) {
-    const activeElement = document.activeElement;
-
-    if (activeElement && (activeElement.tagName === 'TEXTAREA' || activeElement.tagName === 'INPUT')) {
-      try {
-        const start = activeElement.selectionStart || 0;
-        const end = activeElement.selectionEnd || 0;
-        const text = activeElement.value;
-
-        activeElement.value = text.substring(0, start) + correctedText + text.substring(end);
-        activeElement.selectionStart = activeElement.selectionEnd = start + correctedText.length;
-
-        activeElement.dispatchEvent(new Event('input', { bubbles: true }));
-        activeElement.dispatchEvent(new Event('change', { bubbles: true }));
-
-        replaced = true;
-        hideGrammarPanel();
-        return;
-      } catch (e) {
-      }
-    }
-
-    if (activeElement && activeElement.isContentEditable) {
-      try {
-        if (selectionRange) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(selectionRange);
-        }
-        document.execCommand('insertText', false, correctedText);
-        replaced = true;
-        hideGrammarPanel();
-        return;
-      } catch (e) {
-      }
-    }
+  // Pages without https and some iframes don't get the clipboard API.
+  function copyTheOldWay(text) {
+    const area = h('textarea', { style: 'position:fixed;opacity:0' });
+    area.value = text;
+    const { layer } = getUI();
+    layer.append(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    area.remove();
+    return copied;
   }
 
-  // Strategy 3: Try using selection range directly
-  if (!replaced && selectionRange) {
-    try {
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(selectionRange);
-
-      // Try execCommand one more time
-      const success = document.execCommand('insertText', false, correctedText);
-      if (success) {
-        replaced = true;
-        hideGrammarPanel();
-        return;
-      }
-    } catch (e) {
-    }
-  }
-
-  // Strategy 4: Google Docs specific handling
-  if (!replaced && isGoogleDocs) {
-    try {
-      // Copy corrected text to clipboard
-      navigator.clipboard.writeText(correctedText).then(() => {
-
-        // Try to restore the selection first
-        if (selectionRange) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(selectionRange);
+  async function replace() {
+    if (!panel || panel.isReplacing) return;
+    panel.isReplacing = true;
+    const { target, result } = panel;
+    closePanel();
+    const outcome = await GP_EDITING.replace(target, result);
+    if (outcome.ok) {
+      return toast('Replaced', {
+        label: 'Undo',
+        run: async () => {
+          const { ok } = await GP_EDITING.replace(outcome.undo.target, outcome.undo.text);
+          if (!ok) toast("Couldn't undo because the text changed.");
         }
-
-        // Simulate Ctrl+V to paste
-        const pasteEvent = new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: new DataTransfer()
-        });
-        pasteEvent.clipboardData.setData('text/plain', correctedText);
-
-        // Try to dispatch paste event on the editor
-        const editor = document.querySelector('.kix-canvas-tile-content, [contenteditable="true"]');
-        if (editor) {
-          editor.dispatchEvent(pasteEvent);
-          replaced = true;
-          hideGrammarPanel();
-          return;
-        }
-      }).catch(err => {
       });
-    } catch (e) {
     }
+    const why = {
+      changed: 'The text changed in the meantime',
+      long: "The new text is too long for this field",
+      blocked: "This page doesn't allow direct edits"
+    }[outcome.reason] || "Couldn't replace the text";
+    const copied = await copyText(result);
+    toast(copied ? `${why}, so it's copied. Press ${isMac ? '⌘V' : 'Ctrl+V'} to paste.` : `${why}.`);
   }
 
-  // If all strategies failed, fallback to clipboard
-  if (!replaced) {
-    copyToClipboard();
+  // MARK: History, stats and presets
 
-    if (isGoogleDocs) {
-      showError('Text copied! Press Ctrl+V (or Cmd+V) to paste in Google Docs.');
-    } else {
-      showError('Text copied to clipboard. Paste it manually in the desired location.');
-    }
-  }
-}
-
-function copyToneResult() {
-  const rewrittenText = document.getElementById('grammarpeace-rewritten-text').textContent;
-  navigator.clipboard.writeText(rewrittenText).then(() => {
-    const btn = document.getElementById('grammarpeace-tone-copy');
-    const originalText = btn.textContent;
-    btn.textContent = 'Copied!';
-    setTimeout(() => {
-      btn.textContent = originalText;
-    }, 2000);
-  }).catch(err => {
-    showToneError('Failed to copy to clipboard');
-  });
-}
-
-function replaceToneResult() {
-  const rewrittenText = document.getElementById('grammarpeace-rewritten-text').textContent;
-
-  // Use the same replacement logic as replaceText
-  let replaced = false;
-
-  // Strategy 1: Use stored originalElement if it's editable
-  if (originalElement && document.body.contains(originalElement)) {
+  async function saveToHistory({ text }, result, actionType) {
     try {
-      originalElement.focus();
-    } catch (e) {
-    }
-
-    if (originalElement.tagName === 'TEXTAREA' || originalElement.tagName === 'INPUT') {
-      try {
-        const start = originalElement.selectionStart;
-        const end = originalElement.selectionEnd;
-        const text = originalElement.value;
-
-        originalElement.value = text.substring(0, start) + rewrittenText + text.substring(end);
-        originalElement.selectionStart = originalElement.selectionEnd = start + rewrittenText.length;
-
-        originalElement.dispatchEvent(new Event('input', { bubbles: true }));
-        originalElement.dispatchEvent(new Event('change', { bubbles: true }));
-
-        replaced = true;
-        hideGrammarPanel();
-        return;
-      } catch (e) {
-      }
-    }
-
-    if (originalElement.isContentEditable) {
-      try {
-        if (selectionRange) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(selectionRange);
-        }
-        const success = document.execCommand('insertText', false, rewrittenText);
-        if (success) {
-          replaced = true;
-          hideGrammarPanel();
-          return;
-        }
-      } catch (e) {
-      }
-    }
-  }
-
-  // Fallback to clipboard
-  if (!replaced) {
-    copyToneResult();
-    showToneError('Text copied to clipboard. Paste it manually in the desired location.');
-  }
-}
-
-async function translateText() {
-  // Prevent multiple simultaneous operations
-  if (isProcessing) {
-    return;
-  }
-
-  isProcessing = true;
-
-  const fromLang = document.getElementById('grammarpeace-from-lang').value;
-  const toLang = document.getElementById('grammarpeace-to-lang').value;
-  const loadingDiv = document.getElementById('grammarpeace-translate-loading');
-  const resultDiv = document.getElementById('grammarpeace-translate-result');
-  const errorDiv = document.getElementById('grammarpeace-translate-error');
-
-  // Show loading
-  loadingDiv.style.display = 'block';
-  resultDiv.style.display = 'none';
-  errorDiv.style.display = 'none';
-
-  try {
-    // Send message to background script with retry logic
-    const response = await sendMessageWithRetry({
-      action: 'translateText',
-      text: selectedText,
-      fromLang: fromLang,
-      toLang: toLang
-    });
-
-    loadingDiv.style.display = 'none';
-
-    if (response && response.success) {
-      document.getElementById('grammarpeace-translated-text').textContent = response.translatedText;
-      resultDiv.style.display = 'block';
-
-      // Save to history
-      saveToHistory(selectedText, response.translatedText, 'translate');
-    } else if (response && response.error) {
-      showTranslateError(response.error);
-    } else {
-      showTranslateError('Failed to translate. Please refresh the page and try again.');
-    }
-  } catch (error) {
-    loadingDiv.style.display = 'none';
-    showTranslateError(error.message || 'An error occurred');
-  } finally {
-    isProcessing = false;
-  }
-}
-
-function showTranslateError(message) {
-  const errorDiv = document.getElementById('grammarpeace-translate-error');
-  errorDiv.textContent = message;
-  errorDiv.style.display = 'block';
-}
-
-function copyTranslation() {
-  const translatedText = document.getElementById('grammarpeace-translated-text').textContent;
-  navigator.clipboard.writeText(translatedText).then(() => {
-    const btn = document.getElementById('grammarpeace-translate-copy');
-    const originalText = btn.textContent;
-    btn.textContent = 'Copied!';
-    setTimeout(() => {
-      btn.textContent = originalText;
-    }, 2000);
-  }).catch(err => {
-    showTranslateError('Failed to copy to clipboard');
-  });
-}
-
-function replaceWithTranslation() {
-  const translatedText = document.getElementById('grammarpeace-translated-text').textContent;
-
-  // Use the same replace logic as grammar correction
-  let replaced = false;
-
-  // Try using stored originalElement
-  if (originalElement && document.body.contains(originalElement)) {
-    try {
-      originalElement.focus();
-    } catch (e) {
-    }
-
-    if (originalElement.tagName === 'TEXTAREA' || originalElement.tagName === 'INPUT') {
-      try {
-        const start = originalElement.selectionStart;
-        const end = originalElement.selectionEnd;
-        const text = originalElement.value;
-
-        originalElement.value = text.substring(0, start) + translatedText + text.substring(end);
-        originalElement.selectionStart = originalElement.selectionEnd = start + translatedText.length;
-
-        originalElement.dispatchEvent(new Event('input', { bubbles: true }));
-        originalElement.dispatchEvent(new Event('change', { bubbles: true }));
-
-        replaced = true;
-        hideGrammarPanel();
-        return;
-      } catch (e) {
-      }
-    }
-
-    if (originalElement.isContentEditable) {
-      try {
-        if (selectionRange) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(selectionRange);
-        }
-        const success = document.execCommand('insertText', false, translatedText);
-        if (success) {
-          replaced = true;
-          hideGrammarPanel();
-          return;
-        }
-      } catch (e) {
-      }
-    }
-  }
-
-  // Google Docs specific handling
-  if (!replaced && isGoogleDocs) {
-    try {
-      navigator.clipboard.writeText(translatedText).then(() => {
-
-        if (selectionRange) {
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(selectionRange);
-        }
-
-        const pasteEvent = new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: new DataTransfer()
-        });
-        pasteEvent.clipboardData.setData('text/plain', translatedText);
-
-        const editor = document.querySelector('.kix-canvas-tile-content, [contenteditable="true"]');
-        if (editor) {
-          editor.dispatchEvent(pasteEvent);
-          replaced = true;
-          hideGrammarPanel();
-          return;
-        }
-      }).catch(err => {
+      const { history = [] } = await chrome.storage.local.get('history');
+      history.unshift({
+        id: Date.now(), original: text.slice(0, 5000), result: result.slice(0, 20000), actionType,
+        timestamp: new Date().toISOString()
       });
-    } catch (e) {
-    }
+      await chrome.storage.local.set({ history: history.slice(0, HISTORY_LIMIT) });
+    } catch { /* The extension was updated or storage is full. The answer still shows. */ }
   }
 
-  // Fallback to clipboard
-  if (!replaced) {
-    copyTranslation();
+  async function showHistory() {
+    const current = panel;
+    const { history = [] } = await chrome.storage.local.get('history').catch(() => ({}));
+    if (panel !== current || panel.tab !== 'history') return;
+    if (!history.length) return setBody(h('p', { class: 'note' }, 'Nothing here yet.'));
 
-    if (isGoogleDocs) {
-      showTranslateError('Translation copied! Press Ctrl+V (or Cmd+V) to paste in Google Docs.');
-    } else {
-      showTranslateError('Text copied to clipboard. Paste it manually in the desired location.');
-    }
+    const names = { ...TABS, grammar: 'Fix' };
+    const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    setBody(
+      h('div', { class: 'row between' }, h('span', { class: 'note' }, 'Saved on this computer only'),
+        h('button', {
+          class: 'btn small', onclick: async () => {
+            await chrome.storage.local.set({ history: [] });
+            showHistory();
+          }
+        }, 'Clear')),
+      history.map(item => h('div', { class: 'card' },
+        h('div', { class: 'row between' },
+          h('b', {}, names[item.actionType] || item.actionType),
+          h('span', { class: 'note' }, format.format(new Date(item.timestamp)))),
+        h('p', { class: 'old clamp' }, item.original),
+        h('p', { class: 'clamp' }, item.result),
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'btn small', onclick: event => copyText(item.result, event.currentTarget) }, 'Copy')))));
   }
-}
 
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
+  function showMore() {
+    const stats = writingStats(panel.target.text);
+    const language = select({ auto: 'Auto-detect', ...LANGUAGES }, panel.language, 'Preset language', () => {});
+    const tone = select(TONES, settings.defaultTone, 'Preset tone', () => {});
+    setBody(
+      h('p', { class: 'title' }, 'Writing stats'),
+      h('div', { class: 'stats' }, stats.map(([name, value]) => h('div', {}, h('b', {}, value), name))),
+      h('p', { class: 'title' }, 'Presets'),
+      h('p', { class: 'note', style: 'margin-bottom:8px' }, 'Rewrite in a language and tone you use a lot with one click.'),
+      settings.presets.map(preset => h('div', { class: 'card row', style: 'justify-content:space-between' },
+        h('span', {}, `${LANGUAGES[preset.language] || 'Auto-detect'}, ${(TONES[preset.tone] || preset.tone).toLowerCase()}`),
+        h('span', { class: 'row' },
+          h('button', { class: 'btn small', onclick: () => applyPreset(preset) }, 'Use'),
+          h('button', {
+            class: 'btn small', 'aria-label': 'Delete preset',
+            onclick: () => savePresets(settings.presets.filter(other => other.id !== preset.id))
+          }, '✕')))),
+      h('div', { class: 'row' }, language, tone, h('button', {
+        class: 'btn small',
+        onclick: () => savePresets([...settings.presets, { id: Date.now(), language: language.value, tone: tone.value }])
+      }, 'Save preset')));
+  }
+
+  async function savePresets(presets) {
+    settings.presets = presets;
+    showMore();
+    await chrome.storage.sync.set({ presets }).catch(() => {});
+  }
+
+  function applyPreset({ language, tone }) {
+    panel.language = language;
+    panel.tone = tone;
+    showTab('tone');
+  }
+
+  function writingStats(text) {
+    const words = text.trim().split(/\s+/);
+    const sentences = Math.max(text.split(/[.!?…。！？]+/).filter(part => part.trim()).length, 1);
+    const seconds = Math.max(Math.round(words.length / 200 * 60), 1);
+    const count = (name, value) => [value === 1 ? name : `${name}s`, value];
+    const stats = [
+      count('word', words.length), count('character', text.trim().length), count('sentence', sentences),
+      count('paragraph', text.trim().split(/\n\s*\n/).length),
+      ['read time', seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)}m`]
+    ];
+    // The Flesch score only means something for English.
+    if (/^[\x00-\x7f‘’“”–—…]*$/.test(text)) {
+      const syllables = words.reduce((sum, word) => sum + countSyllables(word), 0);
+      const score = 206.835 - 1.015 * (words.length / sentences) - 84.6 * (syllables / words.length);
+      stats.push(['ease (0-100)', Math.max(0, Math.min(100, Math.round(score)))]);
+    }
+    return stats;
+  }
+
+  function countSyllables(word) {
+    word = word.toLowerCase().replace(/[^a-z]/g, '');
+    if (word.length <= 3) return 1;
+    word = word.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, '');
+    return word.match(/[aeiouy]{1,2}/g)?.length || 1;
+  }
+
+  // MARK: Messages from the service worker and the popup
+
+  function openSettings() {
+    chrome.runtime.sendMessage({ action: 'openSettings' }).catch(() => {});
+  }
+
+  // Shortcut messages go to every frame. The one with the cursor takes it.
+  function handlesShortcut() {
+    if (isGoogleDocs) return isTop;
+    return document.hasFocus() && !(GP_EDITING.activeElement() instanceof HTMLIFrameElement);
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === 'getSelection') {
+      const text = document.hasFocus() || isTop ? GP_EDITING.read()?.text : null;
+      if (text) sendResponse({ text });
+      return;
+    }
+
+    if (message.action === 'shortcut') {
+      if (!handlesShortcut()) return;
+      if (panel) return closePanel();
+      const target = GP_EDITING.read({ wholeField: true });
+      if (target) return openPanel(target, 'fix');
+      toast(isGoogleDocs
+        ? 'Google Docs hides its text from extensions. Copy it, then paste it in the GrammarPeace popup.'
+        : 'Select some text or click in a text field first.');
+      return;
+    }
+
+    if (message.action === 'open') {
+      const target = GP_EDITING.read() || { kind: 'page', text: message.text || '', editable: false };
+      if (target.text.trim()) openPanel(target, message.task in TABS ? message.task : 'fix');
+    }
+  });
+
+  loadSettings();
+})();

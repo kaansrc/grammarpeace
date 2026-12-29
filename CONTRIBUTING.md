@@ -39,7 +39,10 @@ grammarpeace/
 ├── manifest.json      # Extension config (Manifest V3)
 ├── background.js      # Service worker - handles API calls
 ├── content.js         # Injected into pages - handles text selection UI
-├── content.css        # Styles for the grammar panel
+├── panel-styles.js    # Styles for the grammar panel
+├── editing.js         # Reads and replaces text on the page
+├── prompts.js         # AI prompts
+├── shared.js          # Languages, tones, keys and the diff
 ├── popup.html/js      # Extension popup (click on icon)
 ├── options.html/js    # Settings page
 ├── icons/             # Extension icons (16, 32, 48, 128px)

@@ -8,7 +8,7 @@
 - [ ] Verify your email address
 
 ### 2. Prepare Extension Package
-- [x] Package created: `grammarwise-chrome-webstore.zip` (7.5MB)
+- [x] Package created: `grammarpeace-chrome-webstore.zip`
 - [x] Privacy policy written: `PRIVACY_POLICY.md`
 - [x] Store listing template created: `STORE_LISTING.md`
 
@@ -41,7 +41,7 @@
 ### 5. Prepare Store Listing Content
 
 From `STORE_LISTING.md`, prepare:
-- [ ] Title (max 45 chars): "GrammarWise - AI Grammar & Translator"
+- [ ] Title (max 45 chars): "GrammarPeace - AI Grammar & Translator"
 - [ ] Short description (max 132 chars)
 - [ ] Detailed description (copy from STORE_LISTING.md)
 - [ ] Category: Productivity
@@ -69,7 +69,7 @@ When asked about permissions, explain:
 ### Step 1: Upload Extension
 1. Go to [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole)
 2. Click "New Item"
-3. Upload `grammarwise-chrome-webstore.zip`
+3. Upload `grammarpeace-chrome-webstore.zip`
 4. Wait for upload to complete
 
 ### Step 2: Fill Store Listing
@@ -167,7 +167,7 @@ When you need to update:
 ---
 
 **Current Status:** Ready to submit! ✅
-- Package: grammarwise-chrome-webstore.zip (7.5MB)
+- Package: grammarpeace-chrome-webstore.zip (7.5MB)
 - Privacy Policy: Written
 - Store Listing Template: Created
 
