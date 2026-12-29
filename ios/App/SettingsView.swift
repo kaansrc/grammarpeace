@@ -62,7 +62,7 @@ struct SettingsView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Saved as you type, in your iPhone's Keychain.")
-                Link("Get a \(model.provider.displayName) API key", destination: model.provider.keyURL)
+                Link("Get your \(model.provider.displayName) API key", destination: model.provider.keyURL)
             }
         }
     }

@@ -6,48 +6,67 @@ struct KeyboardSetupView: View {
     let openSettings: () -> Void
 
     @State private var tryText = ""
+    @FocusState private var isTrying: Bool
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    SetupStep(isDone: model.hasAPIKey, title: "Add an API key", detail: "OpenRouter has free ones.")
-                    SetupStep(
-                        isDone: model.isKeyboardEnabled, title: "Turn on the keyboard",
-                        detail: "Tap Open iPhone Settings, then Keyboards, and switch on GrammarPeace."
-                    )
-                    SetupStep(
-                        isDone: model.hasSeenFullAccess, title: "Allow Full Access",
-                        detail: "On the same screen. iOS blocks the AI, key sounds and your settings without it. This gets its check mark after you open the keyboard once."
-                    )
-                    if !model.hasAPIKey {
-                        Button("Add API key") { openSettings() }
+            ScrollViewReader { scroll in
+                form
+                    // Keyboards have different heights. Switching to a taller one would leave the field behind it.
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+                        model.refreshKeyboardStatus()
+                        guard isTrying else { return }
+                        withAnimation { scroll.scrollTo(Self.tryField, anchor: .center) }
                     }
-                    Button("Open iPhone Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                } header: {
-                    Text(model.isSetUp ? "You're all set" : "Set up the keyboard")
-                } footer: {
-                    Text("Only text you ask to fix, rewrite or translate is sent, and only to the AI provider you picked. Typing, suggestions and corrections stay on your phone.")
-                }
-
-                Section {
-                    TextField("Tap here, then hold 🌐 to switch to GrammarPeace", text: $tryText, axis: .vertical)
-                        .lineLimit(4...8)
-                } header: {
-                    Text("Try it")
-                }
-
-                Section("Good to know") {
-                    Tip(symbol: "hand.tap", text: "Tap ✌️ Fix to correct the whole message, or select a part first.")
-                    Tip(symbol: "space", text: "Hold the space bar and slide to move the cursor.")
-                    Tip(symbol: "delete.left", text: "Hold delete to remove whole words. Tap it right after a correction to get your word back.")
-                    Tip(symbol: "character", text: "Hold a letter for accents like ç, ğ, é or ñ.")
-                }
             }
             .navigationTitle("Keyboard")
+        }
+    }
+
+    private static let tryField = "try"
+
+    private var form: some View {
+        Form {
+            Section {
+                SetupStep(isDone: model.hasAPIKey, title: "Add an API key", detail: "OpenRouter has free ones.")
+                SetupStep(
+                    isDone: model.isKeyboardEnabled, title: "Turn on the keyboard",
+                    detail: "Tap Open iPhone Settings, then Keyboards, and switch on GrammarPeace."
+                )
+                SetupStep(
+                    isDone: model.hasSeenFullAccess, title: "Allow Full Access",
+                    detail: "On the same screen. iOS blocks the AI, key sounds and your settings without it. This gets its check mark after you open the keyboard once."
+                )
+                if !model.hasAPIKey {
+                    Button("Add API key") { openSettings() }
+                }
+                Button("Open iPhone Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            } header: {
+                Text(model.isSetUp ? "You're all set" : "Set up the keyboard")
+            } footer: {
+                Text("Only text you ask to fix, rewrite or translate is sent, and only to the AI provider you picked. Typing, suggestions and corrections stay on your phone.")
+            }
+
+            Section {
+                TextField("Tap here, then hold 🌐 to switch to GrammarPeace", text: $tryText, axis: .vertical)
+                    .lineLimit(4...8)
+                    .focused($isTrying)
+                    .id(Self.tryField)
+                    // The keyboard has had time to report Full Access by now.
+                    .onChange(of: tryText) { _ in model.refreshKeyboardStatus() }
+            } header: {
+                Text("Try it")
+            }
+
+            Section("Good to know") {
+                Tip(symbol: "hand.tap", text: "Tap ✌️ Fix to correct the whole message, or select a part first.")
+                Tip(symbol: "space", text: "Hold the space bar and slide to move the cursor.")
+                Tip(symbol: "delete.left", text: "Hold delete to remove whole words. Tap it right after a correction to get your word back.")
+                Tip(symbol: "character", text: "Hold a letter for accents like ç, ğ, é or ñ.")
+            }
         }
     }
 }
