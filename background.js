@@ -86,17 +86,21 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   return true; // The answer comes later.
 });
 
-async function grammar({ text, language }) {
-  const { customDictionary = [] } = await chrome.storage.sync.get('customDictionary');
-  return rewrite(text, PROMPTS.grammar({ text, language, dictionary: customDictionary }));
+async function withDictionary(request) {
+  const { customDictionary } = await chrome.storage.sync.get('customDictionary');
+  return { ...request, dictionary: customDictionary };
+}
+
+async function grammar(request) {
+  return rewrite(request.text, PROMPTS.grammar(await withDictionary(request)));
 }
 
 async function tone(request) {
-  return rewrite(request.text, PROMPTS.tone(request));
+  return rewrite(request.text, PROMPTS.tone(await withDictionary(request)));
 }
 
 async function translate(request) {
-  return rewrite(request.text, PROMPTS.translate(request));
+  return rewrite(request.text, PROMPTS.translate(await withDictionary(request)));
 }
 
 async function rewrite(text, prompt) {
@@ -112,7 +116,7 @@ async function detectTone(request) {
 }
 
 async function alternatives(request) {
-  const answer = await ask(PROMPTS.alternatives(request), request.text.length * 2);
+  const answer = await ask(PROMPTS.alternatives(await withDictionary(request)), request.text.length * 2);
   let options = [...answer.matchAll(/<option>([\s\S]*?)<\/option>/g)].map(match => match[1].trim()).filter(Boolean);
   // Smaller models sometimes send a numbered list instead.
   if (!options.length) options = answer.split(/^\s*\d+[.)]\s+/m).map(part => part.trim()).filter(Boolean);
@@ -228,13 +232,13 @@ async function post(url, headers, body, name) {
   throw new Error(detail || `${name} request failed (${response.status}).`);
 }
 
-// Free and local models sometimes show their reasoning or repeat the tags the text was wrapped in.
+// The prompts ask for the text inside <text> tags. Anything outside them is a note or reasoning, and must not end up
+// in someone's message. Smaller models sometimes leave the tags out, then the whole answer counts.
 function clean(answer, name) {
   const text = answer
     .replace(/^[\s\S]*<\/think>/, '')
-    .trim()
-    .replace(/^<text>\s*/, '')
-    .replace(/\s*<\/text>$/, '')
+    .replace(/^[\s\S]*?<text>/, '')
+    .replace(/<\/text>(?![\s\S]*<\/text>)[\s\S]*$/, '')
     .trim();
   if (!text) throw new Error(`${name} returned an empty response. Please try again.`);
   return text;

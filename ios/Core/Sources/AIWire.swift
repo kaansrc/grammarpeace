@@ -84,13 +84,13 @@ enum AIWire {
         }
     }
 
-    /// Free and local models sometimes show their reasoning or repeat the tags the text was wrapped in.
+    /// The prompts ask for the text inside <text> tags. Anything outside them is a note or reasoning, and must
+    /// not end up in someone's message. Smaller models sometimes leave the tags out, then the whole answer counts.
     static func cleaned(_ answer: String, provider: String) throws -> String {
         var text = answer
         if let end = text.range(of: "</think>") { text = String(text[end.upperBound...]) }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("<text>") { text = String(text.dropFirst(6)) }
-        if text.hasSuffix("</text>") { text = String(text.dropLast(7)) }
+        if let start = text.range(of: "<text>") { text = String(text[start.upperBound...]) }
+        if let end = text.range(of: "</text>", options: .backwards) { text = String(text[..<end.lowerBound]) }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw AIError("\(provider) returned an empty response. Please try again.") }
         return text

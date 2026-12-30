@@ -297,6 +297,32 @@ test('tone, translate, explain and rephrase', async () => {
   assert.equal(await page.inputValue('#area'), '[Turkish] I has teh book.');
 });
 
+test('custom words and the language stay in every prompt', async () => {
+  await worker.evaluate(() => chrome.storage.sync.set({ customDictionary: ['Mikla', 'Kaan'] }));
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  const run = request => popup.evaluate(r => chrome.runtime.sendMessage({ action: 'run', text: 'I has teh book.', ...r }), request);
+  for (const request of [{ task: 'grammar', language: 'en' }, { task: 'tone', tone: 'clear' }, { task: 'translate', to: 'es' },
+    { task: 'alternatives', result: 'I have the book.' }]) {
+    assert.equal((await run(request)).success, true, request.task);
+    assert.match(requests.at(-1).body.messages[0].content, /never translate them: Mikla, Kaan(\n|$)/, request.task);
+  }
+  assert.match(requests[0].body.messages[0].content, /mostly in English\..*Never translate\./);
+  await popup.close();
+});
+
+test("notes from the AI don't end up in the text", async () => {
+  await visit('/fields');
+  for (const content of ['<text>I have the book.</text>\n\nNote: I left the rest.', 'Here you go:\n<text>\nI have the book.\n</text>', 'I have the book.']) {
+    respond = () => ({ data: { choices: [{ message: { content } }] } });
+    await openOn('#area');
+    await button('Replace').click();
+    assert.equal(await page.inputValue('#area'), 'I have the book.');
+    await page.locator('.toast button').click();
+    assert.equal(await page.inputValue('#area'), 'I has teh book.');
+  }
+});
+
 test('a chosen version with quotes is used in full', async () => {
   await visit('/fields');
   await openOn('#area');

@@ -10,9 +10,9 @@ struct AIClient {
         case .fix:
             prompt = Prompts.grammar(text, language: settings.grammarLanguage, dictionary: settings.customDictionary)
         case .tone(let tone):
-            prompt = Prompts.tone(text, tone: tone)
+            prompt = Prompts.tone(text, tone: tone, dictionary: settings.customDictionary)
         case .translate(let language):
-            prompt = Prompts.translate(text, to: language)
+            prompt = Prompts.translate(text, to: language, dictionary: settings.customDictionary)
         }
         return try await complete(prompt, maxTokens: AIWire.outputBudget(for: text, minimum: settings.maxTokens))
     }

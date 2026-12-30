@@ -71,7 +71,7 @@ enum Tone: String, CaseIterable, Identifiable {
         case .concise:
             return "Rewrite the text so it is concise: cut filler and repetition, and keep every important point."
         case .clear:
-            return "Improve the text: better flow, clearer sentences and better word choice, at the same level of formality. Keep the author's personality and do not make it generic."
+            return "Improve the text: better flow, clearer sentences and better word choice, at the same level of formality. Prefer simple words over fancy ones and do not add idioms. Keep the author's personality and do not make it generic."
         }
     }
 }

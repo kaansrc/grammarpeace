@@ -225,8 +225,27 @@ final class AIWireTests: XCTestCase {
             ["choices": [["finish_reason": finish, "message": ["content": text]]]]
         }
         XCTAssertEqual(try AIWire.chatText(answer("<think>hm</think>\n<text>\nHi.\n</text>"), provider: "X"), "Hi.")
+        // Notes around the text must not end up in the message.
+        XCTAssertEqual(try AIWire.chatText(answer("Here you go:\n<text>Hi.\n\nBye.</text>\n\nNote: I left it."), provider: "X"), "Hi.\n\nBye.")
+        XCTAssertEqual(try AIWire.chatText(answer("Hi."), provider: "X"), "Hi.")
         XCTAssertThrowsError(try AIWire.chatText(answer("Hi", "length"), provider: "X"))
         XCTAssertThrowsError(try AIWire.chatText(answer("  "), provider: "X"))
+    }
+
+    func testPromptsKeepDictionaryWordsAndLanguage() {
+        let words = ["Mikla", "Kaan"]
+        for prompt in [
+            Prompts.grammar("a", language: .auto, dictionary: words),
+            Prompts.tone("a", tone: .clear, dictionary: words),
+            Prompts.translate("a", to: .es, dictionary: words),
+        ] {
+            XCTAssertTrue(prompt.system.contains("\n- Spell these words exactly like this, with the same capital and small letters, even if they look like names or typos, and never translate them: Mikla, Kaan\n"))
+        }
+        XCTAssertFalse(Prompts.tone("a", tone: .clear, dictionary: []).system.contains("exactly like this"))
+        // Someone with English picked can still write in Turkish.
+        for language in [Language.auto, .en] {
+            XCTAssertTrue(Prompts.grammar("a", language: language, dictionary: []).system.contains("Never translate."))
+        }
     }
 
     func testBodies() {
