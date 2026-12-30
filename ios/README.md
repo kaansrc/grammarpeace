@@ -15,7 +15,7 @@ If you select text first, only the selection is changed. Otherwise the keyboard 
 
 You get a preview with the changes highlighted, then tap **Replace**. **Undo** takes the place of Fix right after. Turn on **Replace without preview** in the app to skip the preview.
 
-While you type a word, the bar shows suggestions instead. Tap the wand to get the tools back, or just pause.
+While you type a word, the bar shows suggestions instead. Tap the wand to get the tools back, or pause for two seconds.
 
 Typing works like you'd expect from an iPhone keyboard:
 

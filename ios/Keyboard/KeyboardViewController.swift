@@ -8,6 +8,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost, KeysVie
     private var shownPanelVersion = 0
     private var heightConstraint: NSLayoutConstraint?
 
+    var isPickingSuggestion: Bool { toolbar.isPickingSuggestion }
+
     private var isCompact: Bool { traitCollection.verticalSizeClass == .compact }
 
     // MARK: Lifecycle
@@ -174,6 +176,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost, KeysVie
 
     private func handle(_ action: ToolbarView.Action) {
         switch action {
+        case .improve where model.toolsJustCameBack, .tone where model.toolsJustCameBack, .translate where model.toolsJustCameBack:
+            break
         case .fix: model.perform(.fix)
         case .undo: model.undoLastReplace()
         case .improve: model.perform(.tone(.clear))

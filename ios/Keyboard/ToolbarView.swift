@@ -55,6 +55,8 @@ final class ToolbarView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    var isPickingSuggestion: Bool { suggestionLabels.contains(where: \.isTracking) }
+
     func update(mode: Mode, canUndo: Bool) {
         guard mode != self.mode || canUndo != self.canUndo else { return }
         self.mode = mode

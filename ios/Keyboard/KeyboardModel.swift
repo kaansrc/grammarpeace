@@ -12,6 +12,8 @@ struct AIResult {
 protocol KeyboardHost: AnyObject {
     var textDocumentProxy: UITextDocumentProxy { get }
     var hasFullAccess: Bool { get }
+    /// A finger is on the suggestions, so they have to stay.
+    var isPickingSuggestion: Bool { get }
     /// Something visible changed.
     func render()
 }
@@ -43,6 +45,9 @@ final class KeyboardModel {
     private(set) var recentEmoji: [String] = []
 
     var canUndo: Bool { undo != nil }
+    /// The writing tools just replaced the suggestions on their own. A tap this soon was meant for a word, and must
+    /// not send the text to the AI.
+    var toolsJustCameBack: Bool { Date().timeIntervalSince(toolsCameBackAt) < 0.35 }
 
     private weak var host: KeyboardHost?
     private let settings = SharedSettings.shared
@@ -69,6 +74,7 @@ final class KeyboardModel {
     private var isEditingDocument = false
     private var autoCorrects = true
     private var suggestsWords = true
+    private var toolsCameBackAt = Date.distantPast
 
     private var lastShiftTap = Date.distantPast
     private var isShiftHeld = false
@@ -415,9 +421,19 @@ final class KeyboardModel {
             host?.render()
 
             // Between words the bar stays put. After a pause the writing tools come back.
-            guard found.items.isEmpty, showsSuggestions else { return }
-            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard showsSuggestions else { return }
+            if found.items.isEmpty {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+            } else {
+                // Leave time to read the words and pick one. Reaching them with VoiceOver takes longer than any pause.
+                if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            while !Task.isCancelled, host?.isPickingSuggestion == true {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
             guard !Task.isCancelled else { return }
+            if !found.items.isEmpty { toolsCameBackAt = Date() }
             showTools()
         }
     }
@@ -475,6 +491,8 @@ final class KeyboardModel {
         guard let proxy, !isEditingDocument else { return }
         undo = nil
         suggestionTask?.cancel()
+        // The tools are what's wanted now, also after closing the panel.
+        showsSuggestions = false
         // Read it live, the user may have just turned Full Access on.
         guard host?.hasFullAccess == true else {
             setPanel(.message("""
