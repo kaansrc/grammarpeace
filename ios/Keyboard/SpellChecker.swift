@@ -46,6 +46,7 @@ final class SpellChecker {
     /// The first lookup loads the dictionaries. Doing it before the first word keeps that from being noticed.
     func warmUp() {
         _ = suggestions(for: "helo")
+        _ = spaceReach(after: "helo", over: "n")
     }
 
     func reject(_ word: String) {
@@ -98,6 +99,53 @@ final class SpellChecker {
             }
         }
         return nil
+    }
+
+    /// How far up the space bar catches a tap that landed on `letter`. Only asked for taps close to the bar.
+    func spaceReach(after word: String, over letter: String) -> CGFloat {
+        let continuesWord = isStartOfWord(word.lowercased() + letter)
+        let isWord = isSurelyComplete(word) || (!continuesWord && endsInGluedWord(word, before: letter))
+        return SpaceReach.share(isWord: isWord, letterContinuesWord: continuesWord)
+    }
+
+    private func isStartOfWord(_ text: String) -> Bool {
+        knownWords.contains { $0.hasPrefix(text) }
+            || !CommonWords.completions(for: text, limit: 1).isEmpty
+            || englishDictionaries.contains { hasCompletions(text, $0) }
+            || languages.contains { hasCompletions(text, $0) || !isMisspelled(text, $0) }
+    }
+
+    /// One missed space glues two words together, like "wellbwith". The spaces after it shouldn't be missed too.
+    private func endsInGluedWord(_ word: String, before letter: String) -> Bool {
+        word.indices.contains { index in
+            guard "xcvbnm".contains(word[index]) else { return false }
+            let last = String(word[word.index(after: index)...])
+            return last.count > 3 && isSurelyComplete(last) && !isStartOfWord(last.lowercased() + letter)
+        }
+    }
+
+    /// iOS only knows how words go on in English. In Turkish "gel" could still become "gelmek", so next to another
+    /// language only common English words are sure, and short ones only if they mean nothing there.
+    private func isSurelyComplete(_ word: String) -> Bool {
+        let typed = word.lowercased()
+        if knownWords.contains(typed) { return true }
+        // The dictionary may not be on the phone.
+        guard englishDictionaries.contains(where: { hasCompletions("tomorr", $0) }) else { return false }
+        let isKnown = { (language: String) in !self.isMisspelled(word, language) || !self.isMisspelled(typed, language) }
+        guard languages.contains(where: { $0.hasPrefix("en") && isKnown($0) }) else { return false }
+        let others = languages.filter { !$0.hasPrefix("en") }
+        guard !others.isEmpty else { return true }
+        return CommonWords.rank(of: typed) != nil && (typed.count > 3 || !others.contains(where: isKnown))
+    }
+
+    /// The user's English and the American one, because iOS can't complete words in every variant.
+    private var englishDictionaries: Set<String> {
+        let english = languages.filter { $0.hasPrefix("en") }
+        return english.isEmpty ? [] : Set(english + ["en_US"])
+    }
+
+    private func hasCompletions(_ word: String, _ language: String) -> Bool {
+        checker.completions(forPartialWordRange: word.fullRange, in: word, language: language)?.isEmpty == false
     }
 
     private func isMisspelled(_ word: String, _ language: String) -> Bool {

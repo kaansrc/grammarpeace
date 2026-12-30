@@ -51,6 +51,28 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(g.slots[g.index(at: CGPoint(x: 389, y: 80))!].action, .character("l"))
     }
 
+    func testSpaceBarCatchesTapsJustAboveIt() {
+        let g = geometry()
+        let space = g.slots.first { $0.action == .space }!.hitFrame
+        func distance(_ x: CGFloat, _ above: CGFloat) -> CGFloat? { g.spaceBar(justBelow: CGPoint(x: x, y: space.minY - above))?.distance }
+        XCTAssertEqual(distance(space.midX, 5.4)!, 0.1, accuracy: 0.001)
+        XCTAssertNil(distance(space.midX, 15), "the middle of the letter")
+        XCTAssertNil(distance(space.midX, -1), "already on the bar")
+        XCTAssertNil(distance(space.minX - 1, 5), "over the emoji key")
+        XCTAssertNil(distance(space.maxX + 1, 5), "over return")
+        XCTAssertNil(geometry { $0.layer = .numberPad(decimal: true) }.spaceBar(justBelow: CGPoint(x: 190, y: 150)))
+    }
+
+    func testSpaceReachDependsOnTheWord() {
+        let missedSpace = SpaceReach.share(isWord: true, letterContinuesWord: false) // get|v
+        let unknown = SpaceReach.share(isWord: false, letterContinuesWord: false) // kaan|v
+        let either = SpaceReach.share(isWord: true, letterContinuesWord: true) // the|n
+        XCTAssertEqual(missedSpace, SpaceReach.farthest)
+        XCTAssertGreaterThan(missedSpace, unknown)
+        XCTAssertGreaterThan(unknown, either)
+        XCTAssertEqual(SpaceReach.share(isWord: false, letterContinuesWord: true), 0) // lo|v
+    }
+
     func testTurkishCasing() {
         XCTAssertEqual(LetterLayout.turkish.uppercase("i"), "İ")
         XCTAssertEqual(LetterLayout.turkish.uppercase("ı"), "I")

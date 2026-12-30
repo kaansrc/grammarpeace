@@ -197,5 +197,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost, KeysVie
     func keysView(_ view: KeysView, didRepeatDelete step: Int) { model.repeatDelete(step: step) }
     func keysView(_ view: KeysView, didChangeShift isDown: Bool) { model.shiftChanged(isDown: isDown) }
     func keysView(_ view: KeysView, didMoveCursor steps: Int) { model.moveCursor(steps) }
+    func keysView(_ view: KeysView, spaceReachOver letter: String) -> CGFloat { model.spaceReach(over: letter) }
     func keysViewDidTick(_ view: KeysView) { model.tick() }
 }

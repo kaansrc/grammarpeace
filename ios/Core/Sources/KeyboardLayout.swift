@@ -118,6 +118,24 @@ struct KeySlot: Equatable {
     let hitFrame: CGRect
 }
 
+/// Thumbs often land a little above the space bar, on the letters over it. How far up a tap still counts as space
+/// depends on the typed word: after "get" a low "v" is a missed space, after "lo" it isn't.
+enum SpaceReach {
+    static let farthest: CGFloat = 0.26
+
+    /// As a share of a row's height. Zero leaves the letter alone. `isWord` is only true when it's sure.
+    static func share(isWord: Bool, letterContinuesWord: Bool) -> CGFloat {
+        switch (isWord, letterContinuesWord) {
+        case (true, false): return farthest
+        // "the" and "then": only the gap between the drawn keys.
+        case (true, true): return 0.1
+        // A name, a typo or a language iOS knows little about, so there's no telling.
+        case (false, false): return 0.15
+        case (false, true): return 0
+        }
+    }
+}
+
 /// Turns a layout and a size into key positions.
 struct KeyboardGeometry: Equatable {
     struct Options: Equatable {
@@ -160,6 +178,16 @@ struct KeyboardGeometry: Equatable {
         return slots.firstIndex { slot in
             x >= slot.hitFrame.minX && x < slot.hitFrame.maxX && y >= slot.hitFrame.minY && y < slot.hitFrame.maxY
         }
+    }
+
+    /// The space bar if the point is just above it, and how far above, as a share of a row's height.
+    func spaceBar(justBelow point: CGPoint) -> (slot: KeySlot, distance: CGFloat)? {
+        guard let slot = slots.first(where: { $0.action == .space }) else { return nil }
+        let bar = slot.hitFrame
+        guard point.x >= bar.minX, point.x < bar.maxX, point.y < bar.minY else { return nil }
+        let distance = (bar.minY - point.y) / bar.height
+        guard distance <= SpaceReach.farthest else { return nil }
+        return (slot, distance)
     }
 
     // MARK: Rows

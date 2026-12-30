@@ -22,6 +22,7 @@ Typing works like you'd expect from an iPhone keyboard:
 - Typos are fixed on space. Delete right after puts your word back.
 - Hold delete to remove letters, then whole words.
 - Hold the space bar and slide to move the cursor.
+- A tap just above the space bar counts as space when no word goes on with that letter, so "get" isn't followed by a "v".
 - Hold a letter or symbol for more (ç, ğ, ı, ö, ş, €, …).
 - Double tap shift for caps lock, slide from 123 to a digit and back.
 - QWERTY, QWERTZ, AZERTY and Turkish Q layouts, an optional number row, and emoji.

@@ -9,6 +9,8 @@ protocol KeysViewDelegate: AnyObject {
     func keysView(_ view: KeysView, didRepeatDelete step: Int)
     func keysView(_ view: KeysView, didChangeShift isDown: Bool)
     func keysView(_ view: KeysView, didMoveCursor steps: Int)
+    /// How far up the space bar catches a tap that landed on this letter, as a share of a row. See `SpaceReach`.
+    func keysView(_ view: KeysView, spaceReachOver letter: String) -> CGFloat
     /// A small change under a finger that is already down, like the next accent.
     func keysViewDidTick(_ view: KeysView)
 }
@@ -165,7 +167,7 @@ final class KeysView: UIView {
         for touch in began {
             // The key before this one is typed first, and that can change the layout.
             finishPendingKeys()
-            guard let slot = slot(under: touch) else { continue }
+            guard let slot = slot(meantBy: touch) else { continue }
             let tracking = Tracking(slot: slot)
             touches[touch] = tracking
             let action = slot.action
@@ -324,6 +326,15 @@ final class KeysView: UIView {
 
     private func slot(under touch: UITouch) -> KeySlot? {
         geometry.index(at: touch.location(in: self)).map { geometry.slots[$0] }
+    }
+
+    /// The key under a finger that just came down, or the space bar if it was barely missed.
+    private func slot(meantBy touch: UITouch) -> KeySlot? {
+        guard let slot = slot(under: touch) else { return nil }
+        guard state.options.layer == .letters, case .character(let letter) = slot.action,
+              let space = geometry.spaceBar(justBelow: touch.location(in: self)),
+              space.distance < delegate?.keysView(self, spaceReachOver: letter) ?? 0 else { return slot }
+        return space.slot
     }
 
     private func showPreview(for slot: KeySlot) {

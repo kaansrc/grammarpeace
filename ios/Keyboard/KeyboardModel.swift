@@ -113,7 +113,7 @@ final class KeyboardModel {
         layer = startLayer
         fieldChanged()
 
-        guard suggestsWords || autoCorrects else { return }
+        // The space bar uses the dictionaries too, so this doesn't depend on suggestions being on.
         Task { [weak self] in
             // After the keyboard has slid in.
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -313,6 +313,16 @@ final class KeyboardModel {
         let distance = max(context.utf16.count, 1)
         proxy.adjustTextPosition(byCharacterOffset: steps < 0 ? -distance : distance)
         feedback.tick()
+    }
+
+    /// How far up the space bar catches a tap that landed on `letter`.
+    func spaceReach(over letter: String) -> CGFloat {
+        // Addresses and links have no spaces.
+        guard field == .text || field == .social, !isEditingDocument else { return 0 }
+        let text = before
+        let word = TextRules.currentWord(before: text)
+        guard !word.isEmpty, !TextRules.isPartOfAddress(before: text) else { return 0 }
+        return spelling.spaceReach(after: word, over: letter)
     }
 
     private func setLayer(_ new: KeyboardLayer) {
