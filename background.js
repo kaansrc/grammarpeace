@@ -92,7 +92,15 @@ async function withDictionary(request) {
 }
 
 async function grammar(request) {
-  return rewrite(request.text, PROMPTS.grammar(await withDictionary(request)));
+  const prompt = PROMPTS.grammar(await withDictionary(request));
+  // Fixing mistakes hardly makes a text longer. When it does, the model wrote its thinking into the answer.
+  // That rarely happens twice in a row.
+  const longest = request.text.length * 1.5 + 40;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const answer = await rewrite(request.text, prompt);
+    if (answer.result.length <= longest) return answer;
+  }
+  throw new Error('The AI added its own notes to the text, so nothing was changed. Try again.');
 }
 
 async function tone(request) {
@@ -233,12 +241,13 @@ async function post(url, headers, body, name) {
 }
 
 // The prompts ask for the text inside <text> tags. Anything outside them is a note or reasoning, and must not end up
-// in someone's message. Smaller models sometimes leave the tags out, then the whole answer counts.
+// in someone's message. If a model changes its mind and writes a second version, the last one counts.
+// Smaller models sometimes leave the tags out, then the whole answer does.
 function clean(answer, name) {
   const text = answer
     .replace(/^[\s\S]*<\/think>/, '')
-    .replace(/^[\s\S]*?<text>/, '')
     .replace(/<\/text>(?![\s\S]*<\/text>)[\s\S]*$/, '')
+    .replace(/^[\s\S]*<text>/, '')
     .trim();
   if (!text) throw new Error(`${name} returned an empty response. Please try again.`);
   return text;

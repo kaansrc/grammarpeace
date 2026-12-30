@@ -228,8 +228,23 @@ final class AIWireTests: XCTestCase {
         // Notes around the text must not end up in the message.
         XCTAssertEqual(try AIWire.chatText(answer("Here you go:\n<text>Hi.\n\nBye.</text>\n\nNote: I left it."), provider: "X"), "Hi.\n\nBye.")
         XCTAssertEqual(try AIWire.chatText(answer("Hi."), provider: "X"), "Hi.")
+        // It changed its mind halfway.
+        XCTAssertEqual(try AIWire.chatText(answer("<text>Hi</text>\n\nWait, I need to be careful.\n\n<text>Hi.</text>"), provider: "X"), "Hi.")
         XCTAssertThrowsError(try AIWire.chatText(answer("Hi", "length"), provider: "X"))
         XCTAssertThrowsError(try AIWire.chatText(answer("  "), provider: "X"))
+    }
+
+    func testThinkingInTheAnswerIsNotAFix() {
+        let original = "since they getvalngv togethercvery well"
+        XCTAssertTrue(AIWire.isPlausibleFix("since they get along together very well", of: original))
+        XCTAssertFalse(AIWire.isPlausibleFix("""
+        since they getvalngv togethercvery well
+
+        Wait, I need to be careful. That looks like a garbled version of "get along together very well". The safest fix is:
+
+        since they get along together very well
+        """, of: original))
+        XCTAssertTrue(AIWire.isPlausibleFix("Are you okay?", of: "r u ok"))
     }
 
     func testPromptsKeepDictionaryWordsAndLanguage() {

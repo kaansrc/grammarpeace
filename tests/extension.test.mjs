@@ -313,7 +313,8 @@ test('custom words and the language stay in every prompt', async () => {
 
 test("notes from the AI don't end up in the text", async () => {
   await visit('/fields');
-  for (const content of ['<text>I have the book.</text>\n\nNote: I left the rest.', 'Here you go:\n<text>\nI have the book.\n</text>', 'I have the book.']) {
+  for (const content of ['<text>I have the book.</text>\n\nNote: I left the rest.', 'Here you go:\n<text>\nI have the book.\n</text>',
+    '<text>I has the book.</text>\n\nWait, that is not right.\n\n<text>I have the book.</text>', 'I have the book.']) {
     respond = () => ({ data: { choices: [{ message: { content } }] } });
     await openOn('#area');
     await button('Replace').click();
@@ -321,6 +322,21 @@ test("notes from the AI don't end up in the text", async () => {
     await page.locator('.toast button').click();
     assert.equal(await page.inputValue('#area'), 'I has teh book.');
   }
+});
+
+test('thinking in the answer never reaches the text', async () => {
+  const thinking = 'I has the book.\n\nWait, I need to be careful, that is still wrong. The safest fix is:\n\nI have the book.';
+  let answers = [thinking, '<text>I have the book.</text>'];
+  respond = () => ({ data: { choices: [{ message: { content: answers.shift() ?? thinking } }] } });
+  await visit('/fields');
+  await openOn('#area');
+  await button('Replace').click();
+  assert.equal(await page.inputValue('#area'), 'I have the book.');
+  answers = [];
+  await visit('/fields');
+  await openOn('#area');
+  assert.match(await panel().locator('.error').textContent(), /added its own notes/);
+  assert.equal(await button('Replace').count(), 0);
 });
 
 test('a chosen version with quotes is used in full', async () => {

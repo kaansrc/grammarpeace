@@ -5,6 +5,7 @@ struct AIError: LocalizedError, Equatable {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 
+    static let extraText = AIError("The AI added its own notes to the text, so nothing was changed. Try again.")
     static let tooLong = AIError("The answer was cut off, so nothing was replaced. Try a shorter piece of text or select part of it.")
 }
 
@@ -14,6 +15,11 @@ enum AIWire {
     /// A cut-off answer would replace the user's text with half a message.
     static func outputBudget(for text: String, minimum: Int) -> Int {
         min(16000, max(minimum, text.utf8.count / 2 + 1024))
+    }
+
+    /// Fixing mistakes hardly makes a text longer. When it does, the model wrote its thinking into the answer.
+    static func isPlausibleFix(_ answer: String, of original: String) -> Bool {
+        answer.count <= original.count * 3 / 2 + 40
     }
 
     static func claudeBody(_ prompt: Prompt, model: String, defaultModel: String, maxTokens: Int) -> [String: Any] {
@@ -85,12 +91,13 @@ enum AIWire {
     }
 
     /// The prompts ask for the text inside <text> tags. Anything outside them is a note or reasoning, and must
-    /// not end up in someone's message. Smaller models sometimes leave the tags out, then the whole answer counts.
+    /// not end up in someone's message. If a model changes its mind and writes a second version, the last one counts.
+    /// Smaller models sometimes leave the tags out, then the whole answer does.
     static func cleaned(_ answer: String, provider: String) throws -> String {
         var text = answer
         if let end = text.range(of: "</think>") { text = String(text[end.upperBound...]) }
-        if let start = text.range(of: "<text>") { text = String(text[start.upperBound...]) }
         if let end = text.range(of: "</text>", options: .backwards) { text = String(text[..<end.lowerBound]) }
+        if let start = text.range(of: "<text>", options: .backwards) { text = String(text[start.upperBound...]) }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw AIError("\(provider) returned an empty response. Please try again.") }
         return text

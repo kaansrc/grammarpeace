@@ -14,7 +14,13 @@ struct AIClient {
         case .translate(let language):
             prompt = Prompts.translate(text, to: language, dictionary: settings.customDictionary)
         }
-        return try await complete(prompt, maxTokens: AIWire.outputBudget(for: text, minimum: settings.maxTokens))
+        let maxTokens = AIWire.outputBudget(for: text, minimum: settings.maxTokens)
+        let answer = try await complete(prompt, maxTokens: maxTokens)
+        guard action == .fix, !AIWire.isPlausibleFix(answer, of: text) else { return answer }
+        // It rarely happens twice in a row.
+        let second = try await complete(prompt, maxTokens: maxTokens)
+        guard AIWire.isPlausibleFix(second, of: text) else { throw AIError.extraText }
+        return second
     }
 
     private func complete(_ prompt: Prompt, maxTokens: Int) async throws -> String {
