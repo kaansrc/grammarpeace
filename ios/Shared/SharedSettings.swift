@@ -65,6 +65,30 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: "maxTokens") }
     }
 
+    /// Local servers like Ollama sit behind a custom address and don't use keys.
+    var usesCustomServer: Bool { provider == .openai && openaiBaseURL != Self.defaultOpenAIBaseURL }
+
+    // MARK: Permission
+
+    /// Who gets the text with the current settings.
+    var aiRecipient: AIRecipient {
+        AIRecipient(provider: provider, customServer: usesCustomServer ? openaiBaseURL : nil)
+    }
+
+    /// Whether the user agreed to send text there. Another provider or server asks again.
+    var isAIAllowed: Bool {
+        get { allowedRecipients.contains(aiRecipient.id) }
+        set {
+            let others = allowedRecipients.filter { $0 != aiRecipient.id }
+            allowedRecipients = newValue ? others + [aiRecipient.id] : others
+        }
+    }
+
+    private var allowedRecipients: [String] {
+        get { defaults.stringArray(forKey: "allowedAIRecipients") ?? [] }
+        set { defaults.set(newValue, forKey: "allowedAIRecipients") }
+    }
+
     // MARK: Preferences
 
     var grammarLanguage: Language {
@@ -86,6 +110,44 @@ final class SharedSettings {
     var keyClickSound: Bool {
         get { defaults.object(forKey: "keyClickSound") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "keyClickSound") }
+    }
+
+    var keyVibration: Bool {
+        get { defaults.bool(forKey: "keyVibration") }
+        set { defaults.set(newValue, forKey: "keyVibration") }
+    }
+
+    /// Nil follows the phone's language.
+    var letterLayout: LetterLayout? {
+        get { LetterLayout(rawValue: defaults.string(forKey: "letterLayout") ?? "") }
+        set { defaults.set(newValue?.rawValue, forKey: "letterLayout") }
+    }
+
+    var showsNumberRow: Bool {
+        get { defaults.bool(forKey: "showsNumberRow") }
+        set { defaults.set(newValue, forKey: "showsNumberRow") }
+    }
+
+    var autoCorrects: Bool {
+        get { defaults.object(forKey: "autoCorrects") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autoCorrects") }
+    }
+
+    var suggestsWords: Bool {
+        get { defaults.object(forKey: "suggestsWords") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "suggestsWords") }
+    }
+
+    /// Languages for suggestions and corrections. Empty follows the phone's languages.
+    var typingLanguages: [String] {
+        get { defaults.stringArray(forKey: "typingLanguages") ?? [] }
+        set { defaults.set(newValue, forKey: "typingLanguages") }
+    }
+
+    /// Set by the keyboard each time it opens with Full Access, so the app knows setup is done.
+    var keyboardLastSeen: Date? {
+        get { defaults.object(forKey: "keyboardLastSeen") as? Date }
+        set { defaults.set(newValue, forKey: "keyboardLastSeen") }
     }
 
     var customDictionary: [String] {

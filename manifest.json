@@ -1,27 +1,38 @@
 {
   "manifest_version": 3,
   "name": "GrammarPeace - AI Grammar Checker",
-  "version": "1.2.0",
-  "description": "Free AI-powered grammar checker & translator. Grammarly alternative with Claude & OpenAI. 15+ languages, instant corrections.",
+  "version": "1.3.0",
+  "description": "Free AI-powered grammar checker & translator. Grammarly alternative with Claude & OpenAI. 15 languages, instant corrections.",
+  "minimum_chrome_version": "111",
   "permissions": [
     "storage",
     "activeTab",
     "contextMenus",
-    "alarms"
+    "scripting"
   ],
   "host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://*/*", "http://*/*"],
-      "js": ["content.js"],
-      "css": ["content.css"],
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "js": [
+        "shared.js",
+        "panel-styles.js",
+        "editing.js",
+        "content.js"
+      ],
       "run_at": "document_end",
-      "all_frames": true
+      "all_frames": true,
+      "match_about_blank": true
     }
   ],
   "commands": {
@@ -30,7 +41,7 @@
         "default": "Ctrl+Shift+G",
         "mac": "Command+Shift+G"
       },
-      "description": "Check grammar on selected text"
+      "description": "Fix the selected text or the current text field"
     }
   },
   "action": {

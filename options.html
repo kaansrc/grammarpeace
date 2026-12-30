@@ -138,7 +138,7 @@
 
     .help-text {
       font-size: 13px;
-      color: #525252;
+      color: #8a8a8a;
       margin-top: 8px;
     }
 
@@ -313,8 +313,10 @@
 
     .dictionary-word .remove-word {
       cursor: pointer;
-      color: #737373;
-      font-size: 14px;
+      padding: 0;
+      background: none;
+      color: #a3a3a3;
+      font-size: 16px;
       line-height: 1;
       transition: color 0.2s;
     }
@@ -348,7 +350,7 @@
             <span>API Configuration</span>
           </div>
           <div class="section-description">
-            Choose your AI provider and enter your API key. Your key is stored locally and never shared.
+            Pick an AI provider and add your key. Keys stay in this browser and are only sent to the provider you pick.
           </div>
 
           <div class="form-group">
@@ -366,6 +368,12 @@
             <div class="help-text">
               Get your API key from <a href="https://console.anthropic.com/" target="_blank">Anthropic Console</a>
             </div>
+          </div>
+
+          <div class="form-group" id="claudeModelGroup">
+            <label for="claudeModel">Model (optional)</label>
+            <input type="text" id="claudeModel" placeholder="claude-haiku-5-5">
+            <div class="help-text">Leave empty for Claude Haiku 5.5, which is fast and cheap.</div>
           </div>
 
           <div class="form-group" id="openaiKeyGroup" style="display: none;">
@@ -400,7 +408,7 @@
               <li>Navigate to API Keys section</li>
               <li>Create a new API key and copy it here</li>
             </ul>
-            <p style="margin-top: 10px;"><strong>Model:</strong> Claude Haiku 4.5 (fast and cost-effective)</p>
+            
           </div>
 
           <div class="info-box" id="openaiInfo" style="display: none;">
@@ -409,7 +417,7 @@
               <li><strong>OpenAI</strong> - Use default settings, just add your API key</li>
               <li><strong>Groq</strong> (free) - Base URL: https://api.groq.com/openai/v1</li>
               <li><strong>Cerebras</strong> (free) - Base URL: https://api.cerebras.ai/v1</li>
-              <li><strong>Ollama</strong> (local) - Base URL: http://localhost:11434/v1</li>
+              <li><strong>Ollama</strong> (local, no key needed) - Base URL: http://localhost:11434/v1</li>
             </ul>
             <p style="margin-top: 10px;">Any provider with an OpenAI-compatible API will work. Just set the Base URL and Model Name.</p>
           </div>
@@ -439,33 +447,6 @@
 
         <div class="section">
           <div class="section-title">
-            <span>⚡</span>
-            <span>Response Length</span>
-          </div>
-          <div class="section-description">
-            Control how much text the AI can generate. Higher values allow longer corrections but cost more.
-          </div>
-
-          <div class="form-group">
-            <label for="maxTokens">Max Completion Tokens</label>
-            <select id="maxTokens">
-              <option value="512">512 tokens (~375 words)</option>
-              <option value="1024" selected>1024 tokens (~750 words)</option>
-              <option value="2048">2048 tokens (~1,500 words)</option>
-              <option value="4096">4096 tokens (~3,000 words)</option>
-              <option value="8192">8192 tokens (~6,000 words)</option>
-              <option value="16384">16384 tokens (~12,000 words)</option>
-            </select>
-            <div class="help-text">
-              Choose based on typical text length. Higher values cost more.
-            </div>
-          </div>
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="section">
-          <div class="section-title">
             <span>🎨</span>
             <span>Appearance</span>
           </div>
@@ -480,6 +461,16 @@
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>
+          </div>
+
+          <div class="form-group">
+            <label for="showButton">Show the ✌️ button</label>
+            <select id="showButton">
+              <option value="always">When I select any text</option>
+              <option value="editable">Only when I'm writing</option>
+              <option value="never">Never, I use the shortcut or right-click</option>
+            </select>
+            <div class="help-text">You can also turn it off for one site from the extension's popup.</div>
           </div>
         </div>
 
@@ -496,78 +487,22 @@
 
           <div class="form-group">
             <label for="defaultGrammarLang">Grammar Check Language</label>
-            <select id="defaultGrammarLang">
-              <option value="auto">Auto-detect</option>
-              <option value="en">English</option>
-              <option value="es">Spanish</option>
-              <option value="fr">French</option>
-              <option value="de">German</option>
-              <option value="it">Italian</option>
-              <option value="pt">Portuguese</option>
-              <option value="ru">Russian</option>
-              <option value="ja">Japanese</option>
-              <option value="ko">Korean</option>
-              <option value="zh">Chinese</option>
-              <option value="ar">Arabic</option>
-              <option value="hi">Hindi</option>
-              <option value="tr">Turkish</option>
-              <option value="nl">Dutch</option>
-              <option value="pl">Polish</option>
-            </select>
+            <select id="defaultGrammarLang"><option value="auto">Auto-detect</option></select>
           </div>
 
           <div class="form-group">
             <label for="defaultTone">Default Tone</label>
-            <select id="defaultTone">
-              <option value="professional">Professional</option>
-              <option value="casual">Casual</option>
-              <option value="friendly">Friendly</option>
-              <option value="formal">Formal</option>
-              <option value="concise">Concise</option>
-            </select>
+            <select id="defaultTone"></select>
           </div>
 
           <div class="form-group">
             <label for="defaultFromLang">Translate From</label>
-            <select id="defaultFromLang">
-              <option value="auto">Auto-detect</option>
-              <option value="en">English</option>
-              <option value="es">Spanish</option>
-              <option value="fr">French</option>
-              <option value="de">German</option>
-              <option value="it">Italian</option>
-              <option value="pt">Portuguese</option>
-              <option value="ru">Russian</option>
-              <option value="ja">Japanese</option>
-              <option value="ko">Korean</option>
-              <option value="zh">Chinese</option>
-              <option value="ar">Arabic</option>
-              <option value="hi">Hindi</option>
-              <option value="tr">Turkish</option>
-              <option value="nl">Dutch</option>
-              <option value="pl">Polish</option>
-            </select>
+            <select id="defaultFromLang"><option value="auto">Auto-detect</option></select>
           </div>
 
           <div class="form-group">
             <label for="defaultToLang">Translate To</label>
-            <select id="defaultToLang">
-              <option value="en">English</option>
-              <option value="es">Spanish</option>
-              <option value="fr">French</option>
-              <option value="de">German</option>
-              <option value="it">Italian</option>
-              <option value="pt">Portuguese</option>
-              <option value="ru">Russian</option>
-              <option value="ja">Japanese</option>
-              <option value="ko">Korean</option>
-              <option value="zh">Chinese</option>
-              <option value="ar">Arabic</option>
-              <option value="hi">Hindi</option>
-              <option value="tr">Turkish</option>
-              <option value="nl">Dutch</option>
-              <option value="pl">Polish</option>
-            </select>
+            <select id="defaultToLang"></select>
           </div>
         </div>
 
@@ -597,14 +532,15 @@
 
         <div class="button-group">
           <button type="submit" class="btn-primary">Save Settings</button>
-          <button type="button" id="testBtn" class="btn-secondary">Test API</button>
+          <button type="button" id="testBtn" class="btn-secondary">Test key</button>
         </div>
 
-        <div id="statusMessage" class="status-message"></div>
+        <div id="statusMessage" class="status-message" role="status"></div>
       </form>
     </div>
   </div>
 
+  <script src="shared.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

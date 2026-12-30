@@ -202,14 +202,14 @@
     <main class="content">
         <div class="container">
             <h1>Privacy Policy</h1>
-            <p class="last-updated">Last updated: January 2025</p>
+            <p class="last-updated">Last updated: December 2026</p>
 
             <div class="highlight-box">
-                <p><strong>TL;DR:</strong> GrammarPeace does not collect, store, or sell your personal data. Your text is sent directly to AI providers (Anthropic or OpenAI) only when you actively use the extension. Nothing is stored on our servers because we don't have any servers.</p>
+                <p><strong>TL;DR:</strong> GrammarPeace does not collect, store, or sell your personal data. Your text goes straight to the AI provider you picked, and only when you ask for a fix, rewrite or translation. Nothing is stored on our servers because we don't have any servers.</p>
             </div>
 
             <h2>Overview</h2>
-            <p>GrammarPeace is a browser extension that helps you check grammar, improve your writing, and translate text using AI. We are committed to protecting your privacy and being transparent about how the extension works.</p>
+            <p>GrammarPeace is a browser extension and an iPhone app with a keyboard. It helps you check grammar, improve your writing, and translate text using AI. We are committed to protecting your privacy and being transparent about how the extension works.</p>
 
             <h2>What Data We Collect</h2>
             <p><strong>We collect no personal data.</strong> GrammarPeace:</p>
@@ -222,20 +222,21 @@
             </ul>
 
             <h2>What Data We Store Locally</h2>
-            <p>GrammarPeace stores the following data locally in your browser (using Chrome's storage API):</p>
+            <p>The browser extension stores this using Chrome's storage API:</p>
             <ul>
-                <li><strong>API Keys:</strong> Your Anthropic or OpenAI API key (encrypted and stored locally only)</li>
-                <li><strong>Settings:</strong> Your preferences (selected AI model, default language, theme)</li>
+                <li><strong>API Keys:</strong> Your AI provider's key, in this browser only. Versions before 1.3 used Chrome's sync storage. Saving your settings once removes that copy</li>
+                <li><strong>Settings:</strong> Your preferences, presets and custom dictionary. Chrome syncs these to your own Google account if you have sync turned on</li>
+                <li><strong>History:</strong> Your last 20 results, on this computer only. You can clear them in the History tab</li>
             </ul>
-            <p>This data never leaves your browser except when API keys are used to authenticate requests to AI providers.</p>
+            <p>The iPhone app stores your key in the iOS Keychain and your preferences and recent emoji on the phone. What you type with the keyboard, its suggestions and its corrections never leave the phone. Only text you ask to fix, rewrite or translate is sent. The app asks for your permission before it sends text to an AI provider for the first time, and you can take it back in Settings.</p>
 
             <h2>How Your Text Is Processed</h2>
             <p>When you use GrammarPeace to check, improve, or translate text:</p>
             <ul>
-                <li>The selected text is sent directly from your browser to the AI provider you've configured (Anthropic or OpenAI)</li>
+                <li>The text is sent directly from your browser or phone to the AI provider you've configured, together with your custom dictionary so the AI knows those words</li>
                 <li>The request is made using your personal API key</li>
                 <li>We have no access to these requests or responses</li>
-                <li>No text is stored or logged by GrammarPeace</li>
+                <li>We never see, store or log your text</li>
             </ul>
 
             <h2>Third-Party Services</h2>
@@ -243,8 +244,11 @@
             <ul>
                 <li><strong>Anthropic (Claude):</strong> <a href="https://www.anthropic.com/privacy" target="_blank">Anthropic's Privacy Policy</a></li>
                 <li><strong>OpenAI:</strong> <a href="https://openai.com/privacy" target="_blank">OpenAI's Privacy Policy</a></li>
+                <li><strong>OpenRouter:</strong> <a href="https://openrouter.ai/privacy" target="_blank">OpenRouter's Privacy Policy</a></li>
+                <li>Any other service or local server whose address you enter yourself</li>
             </ul>
             <p>Your use of these services is subject to their respective privacy policies. We recommend reviewing them to understand how your text is processed.</p>
+            <p>The App Store and the Chrome Web Store count sending text to your AI provider as handling your data, so our pages there list it.</p>
 
             <h2>Permissions Explained</h2>
             <p>GrammarPeace requests the following browser permissions:</p>
@@ -252,11 +256,14 @@
                 <li><strong>storage:</strong> To save your API key and settings locally in your browser</li>
                 <li><strong>activeTab:</strong> To read and modify selected text on the current page when you use the extension</li>
                 <li><strong>contextMenus:</strong> To add a right-click menu option for quick access</li>
-                <li><strong>Host permissions (api.anthropic.com, api.openai.com):</strong> To send your text to AI providers for processing</li>
+                <li><strong>scripting:</strong> To make the extension work in tabs that were open before you installed it</li>
+                <li><strong>Access to websites:</strong> To show the button where you write, and to reach the AI provider you picked</li>
             </ul>
 
+            <p>GrammarPeace's use of information follows the <a href="https://developer.chrome.com/docs/webstore/program-policies/" target="_blank">Chrome Web Store User Data Policy</a>, including the Limited Use requirements. Your text is only used to give you the fix, rewrite or translation you asked for. It is never used for ads, sold, or read by us.</p>
+
             <h2>Data Security</h2>
-            <p>Your API keys are stored using Chrome's secure storage API and are only transmitted over HTTPS connections to the respective AI providers. We recommend:</p>
+            <p>Your API keys are only sent to the AI provider they belong to, over HTTPS (or to a server on your own computer, if you set one up). We recommend:</p>
             <ul>
                 <li>Not sharing your API keys with anyone</li>
                 <li>Using API keys with appropriate usage limits</li>

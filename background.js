@@ -1,794 +1,254 @@
-// Background service worker for GrammarPeace
+// Service worker: talks to the AI provider and passes clicks and shortcuts on to the page.
+importScripts('shared.js', 'prompts.js');
 
-// Create context menu on installation
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'grammarpeace-check',
-    title: 'Check Grammar with GrammarPeace',
-    contexts: ['selection'],
-    documentUrlPatterns: ['<all_urls>']
-  });
+const MENU_ITEMS = [
+  { id: 'fix', title: 'Fix grammar' },
+  { id: 'improve', title: 'Improve writing' },
+  { id: 'translate', title: 'Translate' }
+];
 
-  // Setup keep-alive alarm
-  setupKeepAlive();
+const REQUEST_TIMEOUT_MS = 60000;
+
+// MARK: Setup
+
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  await chrome.contextMenus.removeAll();
+  for (const item of MENU_ITEMS) {
+    chrome.contextMenus.create({ ...item, contexts: ['selection'] });
+  }
+
+  if (reason === 'install') {
+    chrome.runtime.openOptionsPage();
+    addToOpenTabs();
+  }
+  if (reason === 'update') copyKeysToLocal();
 });
 
-// Keep service worker alive to prevent context invalidation
-function setupKeepAlive() {
-  // Create an alarm that fires every 30 seconds
-  chrome.alarms.create('keepAlive', { periodInMinutes: 0.5 }); // 30 seconds
+// Tabs that were open before installing don't have the content script yet, so nothing would happen there.
+async function addToOpenTabs() {
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+  for (const tab of tabs) injectInto(tab.id);
 }
 
-// Handle alarm to keep service worker alive
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'keepAlive') {
-    // Simple operation to keep service worker alive
+async function injectInto(tabId) {
+  const files = chrome.runtime.getManifest().content_scripts[0].js;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
+    return true;
+  } catch {
+    return false; // Chrome Web Store and other protected pages.
   }
-});
+}
 
-// Ensure keep-alive is set up on startup
-chrome.runtime.onStartup.addListener(() => {
-  setupKeepAlive();
-});
+async function copyKeysToLocal() {
+  const keys = await GP.getKeys();
+  await chrome.storage.local.set(Object.fromEntries(Object.entries(keys).filter(([, value]) => value)));
+}
 
-// Handle keyboard shortcut command
-chrome.commands.onCommand.addListener((command) => {
-  if (command === 'check-grammar') {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, {
-          action: 'triggerFromKeyboard'
-        }).catch(err => {
-        });
-      }
-    });
-  }
-});
+// MARK: Context menu and shortcut
 
-// Handle context menu clicks
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'grammarpeace-check' && info.selectionText) {
-    chrome.tabs.sendMessage(tab.id, {
-      action: 'openPanelWithText',
-      text: info.selectionText
-    }).then(() => {
-    }).catch(err => {
-    });
-  }
+  if (!tab?.id) return;
+  // Only the frame that was clicked. Without this every iframe on the page opens its own panel.
+  tellPage(tab.id, { action: 'open', task: info.menuItemId, text: info.selectionText }, { frameId: info.frameId || 0 });
 });
+
+chrome.commands.onCommand.addListener(async command => {
+  if (command !== 'check-grammar') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  // Goes to every frame, the one with the cursor answers.
+  if (tab?.id) tellPage(tab.id, { action: 'shortcut' });
+});
+
+async function tellPage(tabId, message, options) {
+  try {
+    await chrome.tabs.sendMessage(tabId, message, options);
+  } catch {
+    if (await injectInto(tabId)) chrome.tabs.sendMessage(tabId, message, options).catch(() => {});
+  }
+}
+
+// MARK: Requests from the page and the popup
+
+const TASKS = { grammar, tone, translate, detectTone, alternatives, explain, test };
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  // Handle ping requests for context validation
-  if (request.action === 'ping') {
-    sendResponse({ success: true });
-    return true;
+  if (request.action === 'openSettings') {
+    chrome.runtime.openOptionsPage();
+    return false;
   }
+  const task = request.action === 'run' && Object.hasOwn(TASKS, request.task) && TASKS[request.task];
+  if (!task) return false;
 
-  if (request.action === 'checkGrammar') {
-    checkGrammar(request.text, request.language)
-      .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true; // Keep the message channel open for async response
-  }
-
-  if (request.action === 'rewriteWithTone') {
-    rewriteWithTone(request.text, request.tone)
-      .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true; // Keep the message channel open for async response
-  }
-
-  if (request.action === 'translateText') {
-    translateText(request.text, request.fromLang, request.toLang)
-      .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true; // Keep the message channel open for async response
-  }
-
-  if (request.action === 'detectTone') {
-    detectTone(request.text)
-      .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true; // Keep the message channel open for async response
-  }
-
-  if (request.action === 'getAlternatives') {
-    getAlternatives(request.text, request.correctedText, request.language)
-      .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-
-  if (request.action === 'explainErrors') {
-    explainErrors(request.text, request.correctedText, request.language)
-      .then(result => sendResponse(result))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
+  task(request)
+    .then(result => sendResponse({ success: true, ...result }))
+    .catch(error => sendResponse({ success: false, error: error.message, needsSetup: error.needsSetup === true }));
+  return true; // The answer comes later.
 });
 
-async function checkGrammar(text, language) {
-  try {
-    // Get API settings from storage
-    const result = await chrome.storage.sync.get(['apiProvider', 'claudeApiKey', 'openaiApiKey', 'openrouterApiKey', 'maxTokens', 'customDictionary']);
-
-    const provider = result.apiProvider || 'claude';
-    const apiKey = getApiKey(provider, result);
-    const maxTokens = result.maxTokens || 1024;
-    const customDictionary = result.customDictionary || [];
-
-    if (!apiKey) {
-      return {
-        success: false,
-        error: `Please set your ${getProviderName(provider)} API key in the extension settings.`
-      };
-    }
-
-    // Prepare the prompt based on language only (no tone)
-    const prompt = createGrammarPrompt(text, language, customDictionary);
-
-    // Call appropriate API
-    let correctedText;
-    correctedText = await callProviderAPI(provider, apiKey, prompt, maxTokens);
-
-    // Check if the text was actually changed
-    const originalTrimmed = text.trim();
-    const correctedTrimmed = correctedText.trim();
-
-    if (originalTrimmed === correctedTrimmed) {
-      return {
-        success: true,
-        noChanges: true,
-        message: 'Great! No grammar errors found.'
-      };
-    }
-
-    return {
-      success: true,
-      correctedText: correctedText
-    };
-
-  } catch (error) {
-    return {
-      success: false,
-      error: error.message || 'An unexpected error occurred'
-    };
-  }
+async function withDictionary(request) {
+  const { customDictionary } = await chrome.storage.sync.get('customDictionary');
+  return { ...request, dictionary: customDictionary };
 }
 
-async function rewriteWithTone(text, tone) {
-  try {
-    // Get API settings from storage
-    const result = await chrome.storage.sync.get(['apiProvider', 'claudeApiKey', 'openaiApiKey', 'openrouterApiKey', 'maxTokens']);
-
-    const provider = result.apiProvider || 'claude';
-    const apiKey = getApiKey(provider, result);
-    const maxTokens = result.maxTokens || 1024;
-
-    if (!apiKey) {
-      return {
-        success: false,
-        error: `Please set your ${getProviderName(provider)} API key in the extension settings.`
-      };
-    }
-
-    // Prepare the prompt for tone rewriting
-    const prompt = createToneRewritePrompt(text, tone);
-
-    // Call appropriate API
-    let rewrittenText;
-    rewrittenText = await callProviderAPI(provider, apiKey, prompt, maxTokens);
-
-    return {
-      success: true,
-      rewrittenText: rewrittenText
-    };
-
-  } catch (error) {
-    return {
-      success: false,
-      error: error.message || 'An unexpected error occurred'
-    };
+async function grammar(request) {
+  const prompt = PROMPTS.grammar(await withDictionary(request));
+  // Fixing mistakes hardly makes a text longer. When it does, the model wrote its thinking into the answer.
+  // That rarely happens twice in a row.
+  const longest = request.text.length * 1.5 + 40;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const answer = await rewrite(request.text, prompt);
+    if (answer.result.length <= longest) return answer;
   }
+  throw new Error('The AI added its own notes to the text, so nothing was changed. Try again.');
 }
 
-async function translateText(text, fromLang, toLang) {
-  try {
-    // Get API settings from storage
-    const result = await chrome.storage.sync.get(['apiProvider', 'claudeApiKey', 'openaiApiKey', 'openrouterApiKey', 'maxTokens']);
-
-    const provider = result.apiProvider || 'claude';
-    const apiKey = getApiKey(provider, result);
-    const maxTokens = result.maxTokens || 1024;
-
-    if (!apiKey) {
-      return {
-        success: false,
-        error: `Please set your ${getProviderName(provider)} API key in the extension settings.`
-      };
-    }
-
-    // Create translation prompt
-    const prompt = createTranslationPrompt(text, fromLang, toLang);
-
-    // Call appropriate API
-    let translatedText;
-    translatedText = await callProviderAPI(provider, apiKey, prompt, maxTokens);
-
-    return {
-      success: true,
-      translatedText: translatedText
-    };
-
-  } catch (error) {
-    return {
-      success: false,
-      error: error.message || 'An unexpected error occurred'
-    };
-  }
+async function tone(request) {
+  return rewrite(request.text, PROMPTS.tone(await withDictionary(request)));
 }
 
-async function callClaudeAPI(apiKey, prompt, maxTokens) {
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
+async function translate(request) {
+  return rewrite(request.text, PROMPTS.translate(await withDictionary(request)));
+}
+
+async function rewrite(text, prompt) {
+  const answer = GP.keepEdges(text, await ask(prompt, text.length));
+  return { result: answer, unchanged: answer === text };
+}
+
+async function detectTone(request) {
+  const answer = (await ask(PROMPTS.detectTone(request), 0)).toLowerCase();
+  const found = Object.keys(GP.TONES).find(name => answer.includes(name));
+  if (!found) throw new Error("Couldn't tell the tone of this text.");
+  return { tone: found };
+}
+
+async function alternatives(request) {
+  const answer = await ask(PROMPTS.alternatives(await withDictionary(request)), request.text.length * 2);
+  let options = [...answer.matchAll(/<option>([\s\S]*?)<\/option>/g)].map(match => match[1].trim()).filter(Boolean);
+  // Smaller models sometimes send a numbered list instead.
+  if (!options.length) options = answer.split(/^\s*\d+[.)]\s+/m).map(part => part.trim()).filter(Boolean);
+  if (!options.length) throw new Error('No alternatives came back. Try again.');
+  return { alternatives: options.slice(0, 2) };
+}
+
+async function explain(request) {
+  return { explanation: await ask(PROMPTS.explain(request), request.text.length) };
+}
+
+// The settings page tests what's in the form before it's saved.
+async function test({ settings }) {
+  const prompt = PROMPTS.grammar({ text: 'This are a test.' });
+  return { result: await ask(prompt, 20, settings) };
+}
+
+// MARK: AI providers
+
+async function loadSettings() {
+  const [synced, keys] = await Promise.all([
+    chrome.storage.sync.get(['apiProvider', 'claudeModel', 'openaiBaseUrl', 'openaiModel']),
+    GP.getKeys()
+  ]);
+  return { ...synced, ...keys };
+}
+
+// `textLength` is how long the text is, because an answer is about as long as its input. A fixed limit
+// cuts long answers off, and Replace would then delete half a message. Some languages need 2 tokens per letter.
+async function ask(prompt, textLength, override) {
+  const settings = override || await loadSettings();
+  const provider = settings.apiProvider || 'claude';
+  const name = GP.PROVIDERS[provider];
+  const key = settings[GP.KEY_FIELDS[provider]];
+  const custom = provider === 'openai' && GP.isCustomServer(settings.openaiBaseUrl);
+  if (!key && !custom) {
+    throw Object.assign(new Error(`Add your ${name} API key in Settings to get started.`), { needsSetup: true });
+  }
+
+  const maxTokens = Math.min(16000, 2048 + textLength * 2);
+
+  if (provider === 'claude') {
+    const model = settings.claudeModel || GP.DEFAULT_CLAUDE_MODEL;
+    const body = {
+      model,
+      max_tokens: maxTokens,
+      system: prompt.system,
+      messages: [{ role: 'user', content: prompt.user }]
+    };
+    // Rewrites are simple, low effort keeps them fast. Older models reject the parameter.
+    if (model === GP.DEFAULT_CLAUDE_MODEL) body.output_config = { effort: 'low' };
+    const data = await post('https://api.anthropic.com/v1/messages', {
+      'x-api-key': key,
       'anthropic-version': '2023-06-01',
       'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-haiku-4-5',
-      max_tokens: maxTokens,
-      messages: [{
-        role: 'user',
-        content: prompt
-      }]
-    })
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.error?.message || `Claude API request failed: ${response.status}`);
+    }, body, name);
+    if (data.stop_reason === 'refusal') throw new Error('Claude declined to rewrite this text.');
+    if (data.stop_reason === 'max_tokens') throw tooLong();
+    // The answer can start with thinking blocks, so only join the text ones.
+    return clean((data.content || []).filter(block => block.type === 'text').map(block => block.text).join(''), name);
   }
 
-  const data = await response.json();
-
-  if (!data.content || !data.content[0] || !data.content[0].text) {
-    throw new Error('Invalid response from Claude API');
-  }
-
-  return data.content[0].text.trim();
-}
-
-async function callOpenAIAPI(apiKey, prompt, maxTokens, baseUrl, model) {
-  const endpoint = baseUrl || 'https://api.openai.com/v1';
-  const modelName = model || 'gpt-5-nano';
-  const isNativeOpenAI = endpoint === 'https://api.openai.com/v1';
-  const tokenParam = isNativeOpenAI ? 'max_completion_tokens' : 'max_tokens';
-
-  const response = await fetch(`${endpoint}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model: modelName,
-      [tokenParam]: maxTokens,
-      messages: [{
-        role: 'user',
-        content: prompt
-      }]
-    })
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.error?.message || `OpenAI API request failed: ${response.status}`);
-  }
-
-  const data = await response.json();
-
-  if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-    throw new Error(`Invalid response from OpenAI API. Response: ${JSON.stringify(data).substring(0, 200)}`);
-  }
-
-  const message = data.choices[0].message;
-
-  // Check if the model refused to respond
-  if (message.refusal) {
-    throw new Error(`OpenAI refused to respond: ${message.refusal}`);
-  }
-
-  // Check if content is empty
-  if (!message.content || message.content.trim() === '') {
-    throw new Error('OpenAI returned an empty response. Please try again.');
-  }
-
-  return message.content.trim();
-}
-
-async function callOpenRouterAPI(apiKey, prompt, maxTokens) {
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model: 'openrouter/free',
-      max_tokens: maxTokens,
-      messages: [{
-        role: 'user',
-        content: prompt
-      }]
-    })
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.error?.message || `OpenRouter API request failed: ${response.status}`);
-  }
-
-  const data = await response.json();
-
-  if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-    throw new Error(`Invalid response from OpenRouter API. Response: ${JSON.stringify(data).substring(0, 200)}`);
-  }
-
-  const message = data.choices[0].message;
-
-  if (!message.content || message.content.trim() === '') {
-    throw new Error('OpenRouter returned an empty response. Please try again.');
-  }
-
-  return message.content.trim();
-}
-
-function getApiKey(provider, storageResult) {
-  if (provider === 'claude') return storageResult.claudeApiKey;
-  if (provider === 'openai') return storageResult.openaiApiKey;
-  if (provider === 'openrouter') return storageResult.openrouterApiKey;
-  return null;
-}
-
-function getProviderName(provider) {
-  if (provider === 'claude') return 'Claude';
-  if (provider === 'openai') return 'OpenAI';
-  if (provider === 'openrouter') return 'OpenRouter';
-  return provider;
-}
-
-async function callProviderAPI(provider, apiKey, prompt, maxTokens) {
-  if (provider === 'claude') return callClaudeAPI(apiKey, prompt, maxTokens);
-  if (provider === 'openai') {
-    const settings = await chrome.storage.sync.get(['openaiBaseUrl', 'openaiModel']);
-    return callOpenAIAPI(apiKey, prompt, maxTokens, settings.openaiBaseUrl, settings.openaiModel);
-  }
-  if (provider === 'openrouter') return callOpenRouterAPI(apiKey, prompt, maxTokens);
-  throw new Error(`Unknown provider: ${provider}`);
-}
-
-function createGrammarPrompt(text, language, customDictionary = []) {
-  const languageNames = {
-    auto: 'Auto-detect',
-    en: 'English',
-    es: 'Spanish',
-    fr: 'French',
-    de: 'German',
-    it: 'Italian',
-    pt: 'Portuguese',
-    ru: 'Russian',
-    ja: 'Japanese',
-    ko: 'Korean',
-    zh: 'Chinese',
-    ar: 'Arabic',
-    hi: 'Hindi',
-    tr: 'Turkish',
-    nl: 'Dutch',
-    pl: 'Polish'
+  const native = provider === 'openai' && !custom;
+  const model = provider === 'openrouter' ? 'openrouter/free' : settings.openaiModel || GP.DEFAULT_OPENAI_MODEL;
+  const base = provider === 'openrouter'
+    ? 'https://openrouter.ai/api/v1'
+    : (settings.openaiBaseUrl || GP.DEFAULT_OPENAI_URL).replace(/\/+$/, '');
+  const body = {
+    model,
+    // OpenAI renamed the parameter, compatible servers still use the old name.
+    [native ? 'max_completion_tokens' : 'max_tokens']: maxTokens,
+    messages: [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }]
   };
+  // These think before answering by default, which is slow and eats the token limit.
+  if (native && ['gpt-5', 'gpt-5-mini', 'gpt-5-nano'].includes(model)) body.reasoning_effort = 'minimal';
 
-  const languageName = languageNames[language] || 'the original language';
-
-  // Add custom dictionary instruction if there are words
-  const dictionaryInstruction = customDictionary.length > 0
-    ? `- These words are correct and should NOT be flagged as errors: ${customDictionary.join(', ')}\n`
-    : '';
-
-  let prompt = '';
-
-  if (language === 'auto') {
-    prompt = `You are a grammar correction assistant. Your ONLY task is to:
-1. Detect the language of the input text
-2. Fix ALL grammar, spelling, and punctuation errors in that SAME language
-3. Maintain the EXACT same writing style, tone, and voice of the original text
-4. Keep the text in its ORIGINAL language - DO NOT translate
-
-CRITICAL RULES:
-- Return ONLY the corrected text with errors fixed
-- Do NOT change the tone or style
-- Do NOT rewrite or rephrase unless fixing errors
-- Do NOT translate to another language
-- Do NOT add explanations, comments, or notes
-- Do NOT use markdown formatting
-- Do NOT use em dashes (—) - use hyphens (-) or commas instead
-- Preserve the author's original voice and style
-${dictionaryInstruction}
-Text to correct:
-${text}
-
-Corrected text:`;
-  } else {
-    prompt = `You are a grammar correction assistant. The input text is in ${languageName}. Your ONLY task is to:
-1. Fix ALL grammar, spelling, and punctuation errors in ${languageName}
-2. Maintain the EXACT same writing style, tone, and voice of the original text
-3. Keep the text in ${languageName} - DO NOT change the language
-
-CRITICAL RULES:
-- Return ONLY the corrected text with errors fixed
-- Do NOT change the tone or style
-- Do NOT rewrite or rephrase unless fixing errors
-- Do NOT translate to another language
-- Do NOT add explanations, comments, or notes
-- Do NOT use markdown formatting
-- Do NOT use em dashes (—) - use hyphens (-) or commas instead
-- The text must remain in ${languageName}
-- Preserve the author's original voice and style
-${dictionaryInstruction}
-Text to correct:
-${text}
-
-Corrected text in ${languageName}:`;
-  }
-
-  return prompt;
+  const data = await post(`${base}/chat/completions`, key ? { Authorization: `Bearer ${key}` } : {}, body, name);
+  const choice = data.choices?.[0];
+  if (!choice?.message) throw new Error(`${name} sent an answer GrammarPeace couldn't read.`);
+  if (choice.finish_reason === 'length') throw tooLong();
+  if (choice.message.refusal) throw new Error(`${name} refused to respond: ${choice.message.refusal}`);
+  return clean(choice.message.content || '', name);
 }
 
-function createToneRewritePrompt(text, tone) {
-  const toneInstructions = {
-    professional: {
-      description: 'professional and business-appropriate',
-      details: 'Use formal language, avoid slang, maintain clarity and professionalism suitable for business communication.'
-    },
-    casual: {
-      description: 'casual and conversational',
-      details: 'Use everyday language, contractions are fine, write as you would speak to a friend while keeping it clear.'
-    },
-    friendly: {
-      description: 'friendly and warm',
-      details: 'Use welcoming and approachable language, show empathy and warmth while maintaining professionalism.'
-    },
-    formal: {
-      description: 'formal and academic',
-      details: 'Use sophisticated vocabulary, avoid contractions, maintain academic rigor and formal structure.'
-    },
-    concise: {
-      description: 'concise and to-the-point',
-      details: 'Remove unnecessary words, use direct language, keep sentences short and impactful.'
-    },
-    clear: {
-      description: 'improved while preserving the original style',
-      details: 'Improve clarity, flow, and word choice WITHOUT changing the tone or formality level. Keep the same level of casualness/formality as the original. If the original uses contractions, keep using contractions. If the original is enthusiastic, stay enthusiastic. Only fix awkward phrasing and unclear sentences - do NOT flatten the personality or make it more generic.'
-    }
-  };
-
-  const toneInfo = toneInstructions[tone] || toneInstructions.professional;
-
-  return `You are a professional writing assistant. Your task is to rewrite the following text with a ${toneInfo.description} tone.
-
-INSTRUCTIONS:
-1. Rewrite the text to match the ${toneInfo.description} tone
-2. ${toneInfo.details}
-3. Fix any grammar, spelling, or punctuation errors
-4. Keep the text in the SAME language as the input
-5. Maintain the core message and meaning
-
-CRITICAL RULES:
-- Return ONLY the rewritten text
-- Do NOT translate to another language
-- Do NOT add explanations, comments, or notes
-- Do NOT use markdown formatting
-- Do NOT use em dashes (—) - use hyphens (-) or commas instead
-- Write in correct, fluent English (or the original language if not English)
-
-Original text:
-${text}
-
-Rewritten text with ${toneInfo.description} tone:`;
+function tooLong() {
+  return new Error('The answer was cut off, so nothing was changed. Try a shorter piece of text.');
 }
 
-function createTranslationPrompt(text, fromLang, toLang) {
-  const languageNames = {
-    auto: 'Auto-detect',
-    en: 'English',
-    es: 'Spanish',
-    fr: 'French',
-    de: 'German',
-    it: 'Italian',
-    pt: 'Portuguese',
-    ru: 'Russian',
-    ja: 'Japanese',
-    ko: 'Korean',
-    zh: 'Chinese',
-    ar: 'Arabic',
-    hi: 'Hindi',
-    tr: 'Turkish',
-    nl: 'Dutch',
-    pl: 'Polish'
-  };
-
-  const fromLanguage = languageNames[fromLang] || 'the source language';
-  const toLanguage = languageNames[toLang] || 'English';
-
-  let prompt = '';
-
-  if (fromLang === 'auto') {
-    prompt = `You are a professional translator. Your task is to:
-1. Detect the language of the input text
-2. Translate it accurately to ${toLanguage}
-3. Maintain the meaning, tone, and style of the original text
-
-CRITICAL RULES:
-- Return ONLY the translated text in ${toLanguage}
-- Do NOT add explanations, comments, or notes
-- Do NOT use markdown formatting
-- Do NOT add phrases like "Here's the translation"
-- Preserve the original formatting and structure
-
-Text to translate:
-${text}
-
-Translation in ${toLanguage}:`;
-  } else {
-    prompt = `You are a professional translator. Your task is to:
-1. Translate the following ${fromLanguage} text to ${toLanguage}
-2. Maintain the meaning, tone, and style of the original text
-3. Ensure natural and fluent ${toLanguage}
-
-CRITICAL RULES:
-- Return ONLY the translated text in ${toLanguage}
-- Do NOT add explanations, comments, or notes
-- Do NOT use markdown formatting
-- Do NOT add phrases like "Here's the translation"
-- Preserve the original formatting and structure
-
-${fromLanguage} text to translate:
-${text}
-
-Translation in ${toLanguage}:`;
-  }
-
-  return prompt;
-}
-
-async function detectTone(text) {
+async function post(url, headers, body, name) {
+  let response;
   try {
-    // Get API settings from storage
-    const result = await chrome.storage.sync.get(['apiProvider', 'claudeApiKey', 'openaiApiKey', 'openrouterApiKey']);
-
-    const provider = result.apiProvider || 'claude';
-    const apiKey = getApiKey(provider, result);
-
-    if (!apiKey) {
-      return {
-        success: false,
-        error: `Please set your ${getProviderName(provider)} API key in the extension settings.`
-      };
-    }
-
-    const prompt = createToneDetectionPrompt(text);
-
-    // Call appropriate API with minimal tokens
-    let detectedTone;
-    detectedTone = await callProviderAPI(provider, apiKey, prompt, 50);
-
-    // Parse the response to get tone
-    const tone = detectedTone.toLowerCase().trim();
-    const validTones = ['professional', 'casual', 'friendly', 'formal', 'concise'];
-    const matchedTone = validTones.find(t => tone.includes(t)) || 'professional';
-
-    return {
-      success: true,
-      tone: matchedTone
-    };
-
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
   } catch (error) {
-    return {
-      success: false,
-      error: error.message || 'An unexpected error occurred'
-    };
-  }
-}
-
-function createToneDetectionPrompt(text) {
-  return `Analyze the tone of this text and respond with ONLY ONE word from this list: professional, casual, friendly, formal, concise
-
-Text to analyze:
-${text.substring(0, 500)}
-
-Tone:`;
-}
-
-async function getAlternatives(originalText, correctedText, language) {
-  try {
-    // Get API settings from storage
-    const result = await chrome.storage.sync.get(['apiProvider', 'claudeApiKey', 'openaiApiKey', 'openrouterApiKey', 'maxTokens']);
-
-    const provider = result.apiProvider || 'claude';
-    const apiKey = getApiKey(provider, result);
-    const maxTokens = result.maxTokens || 1024;
-
-    if (!apiKey) {
-      return {
-        success: false,
-        error: `Please set your ${getProviderName(provider)} API key in the extension settings.`
-      };
-    }
-
-    const prompt = createAlternativesPrompt(originalText, correctedText, language);
-
-    // Call appropriate API
-    let response;
-    response = await callProviderAPI(provider, apiKey, prompt, maxTokens);
-
-    // Parse the alternatives from response
-    const alternatives = parseAlternatives(response);
-
-    return {
-      success: true,
-      alternatives: alternatives
-    };
-
-  } catch (error) {
-    return {
-      success: false,
-      error: error.message || 'An unexpected error occurred'
-    };
-  }
-}
-
-function createAlternativesPrompt(originalText, correctedText, language) {
-  const languageNames = {
-    auto: 'the detected language',
-    en: 'English',
-    es: 'Spanish',
-    fr: 'French',
-    de: 'German',
-    it: 'Italian',
-    pt: 'Portuguese',
-    ru: 'Russian',
-    ja: 'Japanese',
-    ko: 'Korean',
-    zh: 'Chinese',
-    ar: 'Arabic',
-    hi: 'Hindi',
-    tr: 'Turkish',
-    nl: 'Dutch',
-    pl: 'Polish'
-  };
-
-  const languageName = languageNames[language] || 'the original language';
-
-  return `You are a writing assistant. Given the original text and its correction, provide 2 alternative ways to express the same message in ${languageName}.
-
-Each alternative should:
-- Be grammatically correct
-- Keep the same meaning as the original
-- Have a slightly different style or word choice
-- Be natural and fluent
-
-CRITICAL RULES:
-- Return EXACTLY 2 alternatives, numbered as 1. and 2.
-- Each alternative should be on its own line
-- Do NOT add explanations or comments
-- Do NOT use markdown formatting
-- Keep the same language as the original
-
-Original text:
-${originalText}
-
-Current correction:
-${correctedText}
-
-Provide 2 alternatives:`;
-}
-
-function parseAlternatives(response) {
-  const lines = response.trim().split('\n').filter(line => line.trim());
-  const alternatives = [];
-
-  for (const line of lines) {
-    // Remove numbering like "1.", "2.", "1)", "2)" etc.
-    const cleaned = line.replace(/^[\d]+[\.\)]\s*/, '').trim();
-    if (cleaned && cleaned.length > 0) {
-      alternatives.push(cleaned);
-    }
+    if (error.name === 'TimeoutError') throw new Error(`${name} took too long to answer. Try again.`);
+    throw new Error(`Couldn't reach ${name}. Check your connection${url.startsWith('http:') ? ' and that the server is running' : ''}.`);
   }
 
-  // Return up to 2 alternatives
-  return alternatives.slice(0, 2);
-}
+  const data = await response.json().catch(() => ({}));
+  if (response.ok) return data;
 
-async function explainErrors(originalText, correctedText, language) {
-  try {
-    // Get API settings from storage
-    const result = await chrome.storage.sync.get(['apiProvider', 'claudeApiKey', 'openaiApiKey', 'openrouterApiKey', 'maxTokens']);
-
-    const provider = result.apiProvider || 'claude';
-    const apiKey = getApiKey(provider, result);
-    const maxTokens = result.maxTokens || 1024;
-
-    if (!apiKey) {
-      return {
-        success: false,
-        error: `Please set your ${getProviderName(provider)} API key in the extension settings.`
-      };
-    }
-
-    const prompt = createExplainErrorsPrompt(originalText, correctedText, language);
-
-    // Call appropriate API
-    let response;
-    response = await callProviderAPI(provider, apiKey, prompt, maxTokens);
-
-    return {
-      success: true,
-      explanation: response
-    };
-
-  } catch (error) {
-    return {
-      success: false,
-      error: error.message || 'An unexpected error occurred'
-    };
+  const detail = data.error?.message || (typeof data.error === 'string' ? data.error : '');
+  if (response.status === 401 || response.status === 403) {
+    throw Object.assign(new Error(`${name} didn't accept your API key. Check it in Settings.`), { needsSetup: true });
   }
+  if (response.status === 402) throw new Error(`Your ${name} account is out of credit.`);
+  if (response.status === 429) throw new Error(`${name} says you've hit your limit. Wait a moment and try again.`);
+  if (response.status >= 500) throw new Error(`${name} is having trouble right now. Try again in a moment.`);
+  throw new Error(detail || `${name} request failed (${response.status}).`);
 }
 
-function createExplainErrorsPrompt(originalText, correctedText, language) {
-  const languageNames = {
-    auto: 'the detected language',
-    en: 'English',
-    es: 'Spanish',
-    fr: 'French',
-    de: 'German',
-    it: 'Italian',
-    pt: 'Portuguese',
-    ru: 'Russian',
-    ja: 'Japanese',
-    ko: 'Korean',
-    zh: 'Chinese',
-    ar: 'Arabic',
-    hi: 'Hindi',
-    tr: 'Turkish',
-    nl: 'Dutch',
-    pl: 'Polish'
-  };
-
-  const languageName = languageNames[language] || 'the original language';
-
-  return `You are a grammar teacher. Compare the original text with the corrected version and explain what errors were fixed.
-
-For each correction, briefly explain:
-1. What was wrong in the original
-2. Why the correction is correct
-3. The grammar rule that applies (if relevant)
-
-Keep explanations concise and educational. Use simple language.
-
-CRITICAL RULES:
-- Format each correction as a bullet point
-- Be brief but clear
-- Focus on the most important corrections
-- Do NOT use markdown headers or formatting
-- Write in ${languageName} if the text is in that language, otherwise use English
-
-Original text:
-${originalText}
-
-Corrected text:
-${correctedText}
-
-Explain the corrections:`;
+// The prompts ask for the text inside <text> tags. Anything outside them is a note or reasoning, and must not end up
+// in someone's message. If a model changes its mind and writes a second version, the last one counts.
+// Smaller models sometimes leave the tags out, then the whole answer does.
+function clean(answer, name) {
+  const text = answer
+    .replace(/^[\s\S]*<\/think>/, '')
+    .replace(/<\/text>(?![\s\S]*<\/text>)[\s\S]*$/, '')
+    .replace(/^[\s\S]*<text>/, '')
+    .trim();
+  if (!text) throw new Error(`${name} returned an empty response. Please try again.`);
+  return text;
 }
