@@ -20,6 +20,9 @@ struct KeyboardSetupView: View {
                         withAnimation { scroll.scrollTo(Self.tryField, anchor: .center) }
                     }
             }
+            // The keyboard covers the tab bar, and return adds a line here instead of closing it.
+            .scrollDismissesKeyboard(.immediately)
+            .doneButton(while: $isTrying)
             .navigationTitle("Keyboard")
         }
     }

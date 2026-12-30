@@ -41,6 +41,20 @@ struct RootView: View {
     }
 }
 
+extension View {
+    /// Shows Done at the top while a field is being edited, to close the keyboard.
+    func doneButton(while isEditing: FocusState<Bool>.Binding) -> some View {
+        toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if isEditing.wrappedValue {
+                    Button("Done") { isEditing.wrappedValue = false }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
 /// Black on white, or white on black in dark mode. The system's prominent style keeps white text on a white button there.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled

@@ -16,6 +16,7 @@ struct SettingsView: View {
                     Link("Report a problem", destination: URL(string: "https://github.com/kaansrc/grammarpeace/issues")!)
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Settings")
         }
     }

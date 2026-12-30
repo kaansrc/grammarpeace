@@ -50,6 +50,7 @@ struct WriteView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
+            .doneButton(while: $isEditing)
             .navigationTitle("GrammarPeace ✌️")
         }
     }
