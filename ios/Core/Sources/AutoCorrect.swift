@@ -44,6 +44,11 @@ struct AutoCorrect {
             if best == nil || score < best!.score { best = (guess, score) }
         }
         guard let best, best.word != word else { return nil }
+        // Most of a common word ("tomorr") is a better bet than a rare one that looks like it ("Timor").
+        if english, typed.count >= 5, CommonWords.rank(of: best.word.lowercased()) == nil,
+           let whole = CommonWords.completions(for: typed, limit: 1).first, whole.count <= typed.count + 2 {
+            return Self.matchingCase(of: word, in: whole)
+        }
         return Self.matchingCase(of: word, in: best.word)
     }
 

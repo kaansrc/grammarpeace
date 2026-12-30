@@ -26,11 +26,12 @@ struct AIClient {
     private func complete(_ prompt: Prompt, maxTokens: Int) async throws -> String {
         let provider = settings.provider
         let key = settings.apiKey(for: provider)
-        // Local servers like Ollama don't use keys.
-        let isCustomServer = provider == .openai && settings.openaiBaseURL != SharedSettings.defaultOpenAIBaseURL
+        let isCustomServer = settings.usesCustomServer
         guard !key.isEmpty || isCustomServer else {
             throw AIError("Add your \(provider.displayName) API key in the GrammarPeace app.")
         }
+        // Every request goes through here, so nothing leaves the phone before the user agrees.
+        guard settings.isAIAllowed else { throw AIError.permissionNeeded }
 
         switch provider {
         case .claude:

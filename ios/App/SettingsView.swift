@@ -12,8 +12,8 @@ struct SettingsView: View {
                 writingSection
                 dictionarySection
                 Section {
-                    Link("Privacy policy", destination: URL(string: "https://grammarpeace.com/privacy.html")!)
-                    Link("Report a problem", destination: URL(string: "https://github.com/kaansrc/grammarpeace/issues")!)
+                    Link("Privacy policy", destination: AppLinks.privacyPolicy)
+                    Link("Report a problem", destination: AppLinks.issues)
                 }
             }
             .scrollDismissesKeyboard(.immediately)
@@ -58,6 +58,11 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundColor(status.isError ? .red : .green)
             }
+
+            Toggle("Allow sending text to \(model.aiRecipient.name)", isOn: Binding(
+                get: { model.isAIAllowed },
+                set: { $0 ? model.askPermission() : model.withdrawPermission() }
+            ))
         } header: {
             Text("AI provider")
         } footer: {
@@ -140,7 +145,7 @@ struct SettingsView: View {
         } header: {
             Text("Custom dictionary")
         } footer: {
-            Text("Names and words that should never be changed.")
+            Text("Names and words that should never be changed. They're sent along with your text so the AI knows them.")
         }
     }
 

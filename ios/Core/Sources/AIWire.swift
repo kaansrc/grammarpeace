@@ -5,6 +5,8 @@ struct AIError: LocalizedError, Equatable {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 
+    /// Nothing was sent. The app and the keyboard ask for permission when they get this.
+    static let permissionNeeded = AIError("Allow sending your text to the AI first.")
     static let extraText = AIError("The AI added its own notes to the text, so nothing was changed. Try again.")
     static let tooLong = AIError("The answer was cut off, so nothing was replaced. Try a shorter piece of text or select part of it.")
 }

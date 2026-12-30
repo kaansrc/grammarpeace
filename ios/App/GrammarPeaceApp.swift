@@ -34,6 +34,9 @@ struct RootView: View {
             // New users land on setup instead of an editor that can't do anything yet.
             if !model.isSetUp { tab = .keyboard }
         }
+        .sheet(item: $model.permissionRequest) { request in
+            AIPermissionView(recipient: request.recipient, onAllow: { model.allow(request) })
+        }
         .onChange(of: scenePhase) { phase in
             // Coming back from iOS Settings, where the keyboard gets turned on.
             if phase == .active { model.refreshKeyboardStatus() }
@@ -65,7 +68,8 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundColor(Color(UIColor.systemBackground))
             .padding(.horizontal, 16)
             .frame(minHeight: 40)
-            .background(Capsule().fill(Color.primary))
+            // Not Color.primary, which turns see-through on a glass sheet.
+            .background(Capsule().fill(Color(UIColor.label)))
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.35)
     }
 }

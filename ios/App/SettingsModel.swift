@@ -36,6 +36,15 @@ final class SettingsModel: ObservableObject {
     @Published var status: Status? = nil
     @Published var isTesting = false
 
+    @Published var permissionRequest: PermissionRequest?
+
+    /// Shown as a sheet before text goes to a provider for the first time.
+    struct PermissionRequest: Identifiable {
+        let id = UUID()
+        let recipient: AIRecipient
+        let onAllow: () -> Void
+    }
+
     struct Status: Equatable {
         let text: String
         let isError: Bool
@@ -61,13 +70,8 @@ final class SettingsModel: ObservableObject {
         refreshKeyboardStatus()
     }
 
-    /// Local servers behind a custom address don't need a key.
-    private var usesCustomServer: Bool {
-        provider == .openai && store.openaiBaseURL != SharedSettings.defaultOpenAIBaseURL
-    }
-
     var hasAPIKey: Bool {
-        usesCustomServer || !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        store.usesCustomServer || !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var isSetUp: Bool { hasAPIKey && isKeyboardEnabled && hasSeenFullAccess }
@@ -77,11 +81,31 @@ final class SettingsModel: ObservableObject {
         return names.isEmpty ? "Automatic" : names.joined(separator: ", ")
     }
 
+    // MARK: Permission
+
+    var aiRecipient: AIRecipient { store.aiRecipient }
+    var isAIAllowed: Bool { store.isAIAllowed }
+
+    func askPermission(then onAllow: @escaping () -> Void = {}) {
+        permissionRequest = PermissionRequest(recipient: store.aiRecipient, onAllow: onAllow)
+    }
+
+    func allow(_ request: PermissionRequest) {
+        store.isAIAllowed = true
+        permissionRequest = nil
+        request.onAllow()
+    }
+
+    func withdrawPermission() {
+        objectWillChange.send()
+        store.isAIAllowed = false
+    }
+
+    // MARK: Keyboard
+
     func refreshKeyboardStatus() {
-        // iOS keeps the list of enabled keyboards in the global defaults. There's no dedicated API for it.
-        let enabled = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") ?? []
-        let ours = (Bundle.main.bundleIdentifier ?? "") + ".keyboard"
-        isKeyboardEnabled = enabled.contains(ours)
+        // iOS only tells the language of active keyboards. Ours has the one from project.yml, for "multiple languages".
+        isKeyboardEnabled = UITextInputMode.activeInputModes.contains { $0.primaryLanguage == "mul" }
         // The keyboard can only write this with Full Access.
         hasSeenFullAccess = isKeyboardEnabled && store.keyboardLastSeen != nil
     }
@@ -101,6 +125,8 @@ final class SettingsModel: ObservableObject {
         do {
             let output = try await AIClient(settings: store).run(.fix, on: "This are a test.")
             status = Status(text: "Works. Got back: \"\(output)\"", isError: false)
+        } catch let error as AIError where error == .permissionNeeded {
+            askPermission { Task { await self.testKey() } }
         } catch {
             status = Status(text: error.localizedDescription, isError: true)
         }
@@ -117,7 +143,7 @@ final class SettingsModel: ObservableObject {
     }
 
     private func validate(_ key: String) -> String? {
-        if usesCustomServer { return nil }
+        if store.usesCustomServer { return nil }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "Enter your \(provider.displayName) API key." }
         switch provider {

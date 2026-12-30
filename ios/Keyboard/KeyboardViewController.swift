@@ -115,7 +115,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost, KeysVie
         case .translate: return .panel("Translate to")
         case .loading(let action): return .panel(action.title)
         case .result(let result): return .panel(result.action.title)
-        case .message: return .panel("GrammarPeace")
+        case .message, .permission: return .panel("GrammarPeace")
         }
     }
 
@@ -168,6 +168,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost, KeysVie
                 text: text,
                 primary: ("Try again", { model.perform(retry) }),
                 secondary: ("Close", { model.closePanel() })
+            )
+        case .permission(let recipient, let action):
+            return MessagePanel(
+                title: recipient.question,
+                text: "\(recipient.explanation) You can change this in the GrammarPeace app.",
+                primary: ("Allow", { model.allowAI(for: action) }),
+                secondary: ("Not now", { model.closePanel() })
             )
         }
     }

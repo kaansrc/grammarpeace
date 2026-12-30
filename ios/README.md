@@ -104,4 +104,6 @@ Run the unit tests with `cd ios/Core && swift test`. Then try these on a real ph
 ## App Store notes
 
 - Apple requires keyboards to work as real keyboards, which this does.
-- Full Access needs a clear privacy policy. Point the App Store listing to the existing one at grammarpeace.com/privacy and mention that text is only sent to the AI provider the user picks, with their own key.
+- The texts, screenshots and answers for App Store Connect are in [APP_STORE.md](APP_STORE.md).
+- Apple wants permission before text goes to an outside AI. `AIClient` is the only place that sends anything, and it refuses until the user agreed to that provider (`SharedSettings.isAIAllowed`).
+- `Shared/PrivacyInfo.xcprivacy` tells Apple why the app uses some iOS features. Update it when you start using another one from [Apple's list](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api).

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GrammarPeace - AI Grammar Checker",
   "version": "1.3.0",
-  "description": "Free AI-powered grammar checker & translator. Grammarly alternative with Claude & OpenAI. 15+ languages, instant corrections.",
+  "description": "Free AI-powered grammar checker & translator. Grammarly alternative with Claude & OpenAI. 15 languages, instant corrections.",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage",

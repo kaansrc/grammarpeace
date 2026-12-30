@@ -1,156 +1,68 @@
-# Chrome Web Store Listing for GrammarPeace
+# Chrome Web Store listing
 
-## Store Title (Max 45 characters)
-GrammarPeace - AI Grammar & Translator
+Copy these into the [developer dashboard](https://chrome.google.com/webstore/devconsole). The title and the short description come from `manifest.json`.
 
-## Short Description (Max 132 characters)
-AI-powered grammar checker and translator using Claude. Check grammar in 15+ languages, translate text, and improve your writing.
+## Description
 
-## Detailed Description (Max 16,000 characters)
+```
+Fix your grammar, improve your wording and translate, right where you write.
 
-Transform your writing with GrammarPeace, an AI-powered grammar checker and translator that works on any website!
+Select text on any page, or click into a text field, and click the ✌️ button. You see every change before you replace anything, and Undo is one click.
 
-**Features:**
+WHAT IT DOES
+• Fix grammar, spelling and punctuation
+• Improve wording without changing what you mean
+• Change the tone: professional, casual, friendly, formal or concise
+• Translate between 15 languages
+• Explain corrections, so you learn from them
+• Keep your own words: add names and terms that should never change
+• Keep your formatting: bold, links and paragraphs survive a fix
 
-✅ **Multi-Language Grammar Checking**
-- Fix grammar, spelling, and punctuation in 15+ languages
-- Auto-detect language or choose from English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese, Arabic, Hindi, Turkish, Dutch, and Polish
-- Smart corrections that preserve your writing style
+WHERE IT WORKS
+In most text fields and editors on the web, like email, chats, forums and social media. Google Docs and Google Sheets hide their text from extensions, so for those, click the GrammarPeace icon and paste your text there.
 
-✅ **Tone Adjustment**
-- Professional: Business-appropriate writing
-- Casual: Conversational and relaxed
-- Friendly: Warm and approachable
-- Formal: Academic and official
-- Concise: Brief and to the point
+WHAT YOU NEED
+Your own API key from Anthropic (Claude), OpenAI or OpenRouter. OpenRouter has free models. With the others you pay the provider directly, usually a few cents a month. You can also use a model on your own computer, for example with Ollama.
 
-✅ **Translation Feature**
-- Translate text between 15+ languages
-- Auto-detect source language
-- Quick access through tabbed interface
-- Same copy/replace functionality
+PRIVACY
+There's no account and no tracking, and we have no servers. The text you ask to fix goes straight from your browser to the AI provider you picked. Your key and your history stay on your computer.
 
-✅ **Easy to Use**
-- Select any text on any webpage
-- Click the floating button
-- Get instant corrections or translations
-- One-click replace or copy to clipboard
+GrammarPeace is free and open source: https://github.com/kaansrc/grammarpeace
 
-✅ **Works Everywhere**
-- Gmail, Slack, Discord, Twitter/X
-- Google Docs, Notion, Obsidian
-- Reddit, LinkedIn, Facebook
-- Text editors and forums
-- Any text input field
+Shortcut: Ctrl+Shift+G, or Cmd+Shift+G on a Mac.
+```
 
-✅ **Privacy-Focused**
-- Uses your own Claude API key
-- No data collection or tracking
-- All processing happens through Anthropic's secure API
-- Your data is never stored on our servers
+- **Category:** Communication, as it is now
+- **Language:** English
+- **Support URL:** https://github.com/kaansrc/grammarpeace/issues
+- **Screenshots:** the four in [store/chrome](store/chrome)
 
-✅ **Customizable**
-- Set default tone and language preferences
-- Configure translation defaults
-- Right-click context menu support
-- Clean, modern interface
+## Privacy practices tab
 
-**How to Use:**
+**Single purpose**
 
-1. Get your API key from Anthropic (https://console.anthropic.com/)
-2. Install GrammarPeace
-3. Enter your API key in extension settings
-4. Select text on any website
-5. Click the ✌️ button that appears
-6. Choose "Fix Grammar" or "Translate"
-7. Get instant results powered by Claude AI
+```
+Correct, rewrite and translate text the user selects or writes on web pages, with the AI provider they set up.
+```
 
-**Why GrammarPeace?**
+**Why each permission is needed**
 
-Unlike other grammar checkers, GrammarPeace:
-- Uses state-of-the-art AI (Claude Haiku 5.5)
-- Supports 15+ languages with auto-detection
-- Includes translation features
-- Respects your privacy (no data collection)
-- Works on any website
-- Lets you control costs with your own API key
+| Permission | Text |
+|---|---|
+| storage | Saves the user's API key, preferences, custom dictionary and last 20 results. |
+| activeTab | Reads the selected text in the current tab when the user clicks the extension or presses the shortcut. |
+| contextMenus | Adds Fix, Improve and Translate to the right-click menu for selected text. |
+| scripting | Adds the button to tabs that were already open when the extension was installed or updated. |
+| Host permissions | Shows the button next to text fields on the sites where the user writes, and sends the text they picked to the AI provider they set up, which can be any OpenAI-compatible address, also on their own computer. |
 
-**Requirements:**
-- Active Anthropic API key (get one at console.anthropic.com)
-- API usage is billed directly by Anthropic based on your usage
+**Remote code:** No.
 
-**Support:**
-For issues, feature requests, or questions, visit our GitHub repository.
+**Data usage.** Tick these three. The page now says the extension doesn't collect or use data, but Chrome also counts text it sends to the AI provider and keys it saves:
 
-Transform your writing today with GrammarPeace!
+- Authentication information (the API key, saved in the browser and sent only to its provider)
+- Personal communications (the text of messages the user asks to fix)
+- Website content (text the user selects on a page)
 
----
+Then tick the three statements below them. They're all true: no selling, no other use, no credit checks.
 
-**Note:** This extension requires an Anthropic Claude API key. You are responsible for any API usage costs incurred. Check Anthropic's pricing at https://www.anthropic.com/pricing
-
-## Category
-Productivity
-
-## Language
-English
-
-## Privacy Policy URL
-https://grammarpeace.com/privacy.html
-
-## Keywords (Suggested)
-- grammar checker
-- grammar
-- spell check
-- writing assistant
-- translator
-- translation
-- Claude AI
-- proofreading
-- language learning
-- multilingual
-
-## Support URL
-https://github.com/kaansrc/grammarpeace/issues
-
-## Permissions Justification
-
-**storage**
-- Used to store user's API key and preferences (tone, language settings)
-- All data stored locally in browser
-
-**activeTab**
-- Reads the selected text on the current page when the user clicks the extension or presses the shortcut
-
-**contextMenus**
-- Adds Fix, Improve and Translate to the right-click menu for selected text
-
-**scripting**
-- Adds the button to tabs that were already open when the extension was installed
-
-**Host permissions (all sites)**
-- Shows the button wherever the user writes
-- Sends the text the user picked to the AI provider they set up, which can be any OpenAI-compatible address
-
-**localhost**
-- Lets users run their own AI model on their computer, for example with Ollama
-
-## Screenshots Needed
-
-1. **Main Interface**: Show the panel with grammar checking
-2. **Translation Feature**: Show the translate tab
-3. **Settings Page**: Show the options/settings interface
-4. **In Action**: Show the floating button appearing after text selection
-5. **Multi-language**: Show grammar checking in different languages
-
-## Promotional Images Needed
-
-Create these images with your extension branding:
-- Small tile: 440x280px
-- Large tile: 920x680px (optional)
-- Marquee: 1400x560px (optional)
-
-Include:
-- Extension icon
-- Key features (15+ languages, AI-powered, etc.)
-- Clean, professional design
-- Screenshot samples
+**Privacy policy:** https://grammarpeace.com/privacy.html

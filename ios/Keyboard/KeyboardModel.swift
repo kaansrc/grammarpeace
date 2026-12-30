@@ -28,6 +28,8 @@ final class KeyboardModel {
         case loading(WritingAction)
         case result(AIResult)
         case message(String, retry: WritingAction?)
+        /// Asks before the text goes to this provider for the first time.
+        case permission(AIRecipient, for: WritingAction)
     }
 
     private(set) var layer: KeyboardLayer = .letters
@@ -552,9 +554,19 @@ final class KeyboardModel {
                 }
             } catch {
                 if Task.isCancelled { return }
-                setPanel(.message(error.localizedDescription, retry: action))
+                if error as? AIError == .permissionNeeded {
+                    setPanel(.permission(settings.aiRecipient, for: action))
+                } else {
+                    setPanel(.message(error.localizedDescription, retry: action))
+                }
             }
         }
+    }
+
+    /// The user agreed to send text to the AI, so go on with what they tapped.
+    func allowAI(for action: WritingAction) {
+        settings.isAIAllowed = true
+        perform(action)
     }
 
     func apply(_ result: AIResult) async {

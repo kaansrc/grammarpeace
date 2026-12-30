@@ -60,11 +60,16 @@ final class LoadingPanel: UIView {
 }
 
 final class MessagePanel: UIView {
-    init(text: String, primary: (title: String, action: () -> Void), secondary: (title: String, action: () -> Void)? = nil) {
+    init(
+        title: String? = nil, text: String,
+        primary: (title: String, action: () -> Void), secondary: (title: String, action: () -> Void)? = nil
+    ) {
         super.init(frame: .zero)
         let label = UILabel()
-        label.text = text
-        label.font = .systemFont(ofSize: 15)
+        let message = NSMutableAttributedString()
+        if let title { message.append(NSAttributedString(string: title + "\n\n", attributes: [.font: UIFont.systemFont(ofSize: 15, weight: .semibold)])) }
+        message.append(NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 15)]))
+        label.attributedText = message
         label.numberOfLines = 0
         label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true

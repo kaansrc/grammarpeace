@@ -285,6 +285,35 @@ final class AIWireTests: XCTestCase {
         }
     }
 
+    func testAlmostFinishedCommonWordBeatsRareGuess() {
+        let autoCorrect = AutoCorrect()
+        XCTAssertEqual(autoCorrect.correction(for: "tomorr", guesses: ["Timor", "tumor"], english: true), "tomorrow")
+        XCTAssertEqual(autoCorrect.correction(for: "Tomorr", guesses: ["Timor"], english: true), "Tomorrow")
+        // Common guesses, names nobody was halfway through and other languages stay as they were.
+        XCTAssertEqual(autoCorrect.correction(for: "peopke", guesses: ["people"], english: true), "people")
+        XCTAssertEqual(autoCorrect.correction(for: "londn", guesses: ["London"], english: true), "London")
+        XCTAssertEqual(autoCorrect.correction(for: "tomorr", guesses: ["Timor"], english: false), "Timor")
+        XCTAssertNil(autoCorrect.correction(for: "tomorr", guesses: [], english: true))
+    }
+
+    func testPermissionIsPerProviderAndSaysWhatIsSent() {
+        let anthropic = AIRecipient(provider: .claude)
+        let openRouter = AIRecipient(provider: .openrouter)
+        let server = AIRecipient(provider: .openai, customServer: "http://MyMac.local:11434/v1")
+        let ids = [anthropic, AIRecipient(provider: .openai), openRouter, server].map(\.id)
+        XCTAssertEqual(Set(ids).count, 4)
+        // Another port or path on the same computer doesn't ask again, another computer does.
+        XCTAssertEqual(server.id, AIRecipient(provider: .openai, customServer: "http://mymac.local/api").id)
+        XCTAssertNotEqual(server.id, AIRecipient(provider: .openai, customServer: "https://example.com/v1").id)
+
+        XCTAssertEqual(anthropic.question, "Send your text to Anthropic?")
+        XCTAssertEqual(server.question, "Send your text to mymac.local?")
+        XCTAssertTrue(openRouter.explanation.contains("passes it on"))
+        for recipient in [anthropic, openRouter, server] {
+            XCTAssertTrue(recipient.explanation.contains("custom dictionary"))
+        }
+    }
+
     func testBodies() {
         let prompt = Prompts.grammar("is it ok?", language: .auto, dictionary: ["Mikla"])
         XCTAssertEqual(prompt.user, "<text>\nis it ok?\n</text>")

@@ -164,7 +164,11 @@ struct WriteView: View {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                message = error.localizedDescription
+                if error as? AIError == .permissionNeeded {
+                    model.askPermission { run(action) }
+                } else {
+                    message = error.localizedDescription
+                }
             }
             runningTitle = nil
         }

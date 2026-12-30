@@ -35,7 +35,7 @@ struct KeyboardSetupView: View {
                 SetupStep(isDone: model.hasAPIKey, title: "Add an API key", detail: "OpenRouter has free ones.")
                 SetupStep(
                     isDone: model.isKeyboardEnabled, title: "Turn on the keyboard",
-                    detail: "Tap Open iPhone Settings, then Keyboards, and switch on GrammarPeace."
+                    detail: "Tap Open iPhone Settings, then Keyboards, and switch on GrammarPeace. If you land on the main page, go to Apps > GrammarPeace first."
                 )
                 SetupStep(
                     isDone: model.hasSeenFullAccess, title: "Allow Full Access",
@@ -50,7 +50,7 @@ struct KeyboardSetupView: View {
             } header: {
                 Text(model.isSetUp ? "You're all set" : "Set up the keyboard")
             } footer: {
-                Text("Only text you ask to fix, rewrite or translate is sent, and only to the AI provider you picked. Typing, suggestions and corrections stay on your phone.")
+                Text("Only text you ask to fix, rewrite or translate is sent, together with your custom dictionary, and only to the AI provider you picked. Typing, suggestions and corrections stay on your phone.")
             }
 
             Section {

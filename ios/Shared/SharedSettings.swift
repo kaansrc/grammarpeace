@@ -65,6 +65,30 @@ final class SharedSettings {
         set { defaults.set(newValue, forKey: "maxTokens") }
     }
 
+    /// Local servers like Ollama sit behind a custom address and don't use keys.
+    var usesCustomServer: Bool { provider == .openai && openaiBaseURL != Self.defaultOpenAIBaseURL }
+
+    // MARK: Permission
+
+    /// Who gets the text with the current settings.
+    var aiRecipient: AIRecipient {
+        AIRecipient(provider: provider, customServer: usesCustomServer ? openaiBaseURL : nil)
+    }
+
+    /// Whether the user agreed to send text there. Another provider or server asks again.
+    var isAIAllowed: Bool {
+        get { allowedRecipients.contains(aiRecipient.id) }
+        set {
+            let others = allowedRecipients.filter { $0 != aiRecipient.id }
+            allowedRecipients = newValue ? others + [aiRecipient.id] : others
+        }
+    }
+
+    private var allowedRecipients: [String] {
+        get { defaults.stringArray(forKey: "allowedAIRecipients") ?? [] }
+        set { defaults.set(newValue, forKey: "allowedAIRecipients") }
+    }
+
     // MARK: Preferences
 
     var grammarLanguage: Language {
