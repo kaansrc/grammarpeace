@@ -532,17 +532,20 @@ final class KeyboardModel {
     func apply(_ result: AIResult) async {
         guard let proxy, !isEditingDocument else { return }
         isEditingDocument = true
-        let replaced = await DocumentText(proxy: proxy).replace(
+        let outcome = await DocumentText(proxy: proxy).replace(
             result.original, with: result.output, isSelection: result.isSelection
         )
         isEditingDocument = false
 
-        if replaced {
+        switch outcome {
+        case .replaced:
             undo = Undo(inserted: result.output, original: result.original, isSelection: result.isSelection)
             showsSuggestions = false
             setPanel(.keys)
-        } else {
+        case .changed:
             setPanel(.message("The text changed since it was checked.", retry: result.action))
+        case .refused:
+            setPanel(.message("This app didn't let GrammarPeace replace the text. Tap Try again, then Copy, and paste it yourself.", retry: result.action))
         }
     }
 
@@ -556,14 +559,14 @@ final class KeyboardModel {
         self.undo = nil
         isEditingDocument = true
         Task {
-            let restored = await DocumentText(proxy: proxy).replace(
+            let outcome = await DocumentText(proxy: proxy).replace(
                 undo.inserted, with: undo.original, isSelection: undo.isSelection
             )
             isEditingDocument = false
-            if restored {
-                setPanel(.keys)
-            } else {
-                setPanel(.message("Couldn't undo because the text changed.", retry: nil))
+            switch outcome {
+            case .replaced: setPanel(.keys)
+            case .changed: setPanel(.message("Couldn't undo because the text changed.", retry: nil))
+            case .refused: setPanel(.message("This app didn't let GrammarPeace undo.", retry: nil))
             }
         }
     }
